@@ -28,30 +28,28 @@ html, body {
   user-select: none;
 }
 
-#soundBtn, #patternBtn {
+#patternBtn, #modeBtn, #soundBtn {
   position: fixed;
   top: 14px;
-  padding: 6px 8px;
+  width: 26px;
+  height: 26px;
   margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 2px;
   color: #ffffff;
+  font: 14px/1 "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace;
   cursor: pointer;
   opacity: 0.85;
   z-index: 2;
 }
 
-#soundBtn { right: 16px; }
 #patternBtn { left: 16px; }
+#modeBtn { left: 50%; transform: translateX(-50%); }
+#soundBtn { right: 16px; }
 
-#soundBtn:hover, #patternBtn:hover { opacity: 1; }
-
-#soundBtn pre, #patternBtn pre {
-  margin: 0;
-  font-family: "DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.05;
-  white-space: pre;
-  color: #ffffff;
-  text-align: left;
-}
+#patternBtn:hover, #modeBtn:hover, #soundBtn:hover { opacity: 1; }

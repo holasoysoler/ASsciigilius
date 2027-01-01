@@ -1,12 +1,11 @@
-import { Sim, cubeHex, PATTERNS } from './sim.js?v=9';
-import { AudioEngine } from './audio.js?v=9';
+import { Sim, cubeHex, PATTERNS } from './sim.js?v=11';
+import { AudioEngine } from './audio.js?v=11';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
 const soundBtn = document.getElementById('soundBtn');
-const soundIcon = document.getElementById('soundIcon');
 const patternBtn = document.getElementById('patternBtn');
-const patternIcon = document.getElementById('patternIcon');
+const modeBtn = document.getElementById('modeBtn');
 
 const FONT_FAMILY = '"DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
 const BG = '#07090b';
@@ -14,6 +13,7 @@ const INK = '#8a8f7c';
 
 const params = new URLSearchParams(location.search);
 let patternIndex = Math.max(0, Math.min(PATTERNS.length - 1, parseInt(params.get('pattern') || '0', 10) || 0));
+let braille = params.get('braille') === '1';
 let seed;
 const seedParam = params.get('seed');
 if (seedParam && /^\d+$/.test(seedParam)) {
@@ -27,7 +27,7 @@ if (seedParam && /^\d+$/.test(seedParam)) {
 let sim = null;
 const audio = new AudioEngine();
 const perf = { renderMs: 0, tickMs: 0, drawMs: 0, frames: 0, lastErased: 0 };
-window.__asp = { sim, audio, perf, get pattern() { return PATTERNS[patternIndex].name; } };
+window.__asp = { sim, audio, perf, get pattern() { return PATTERNS[patternIndex].name; }, get braille() { return braille; } };
 
 const hexCache = new Array(256).fill(null);
 function colorOf(c) {
@@ -39,6 +39,19 @@ function colorOf(c) {
 
 let fs = 10;
 let charW = 6;
+const BRAILLE_CHAR = new Array(256);
+BRAILLE_CHAR[0] = ' ';
+for (let m = 1; m < 256; m++) BRAILLE_CHAR[m] = String.fromCharCode(0x2800 | m);
+
+function renderModeIcon() {
+  modeBtn.title = braille ? 'Estilo: Braille (%)' : 'Estilo: ASCII (%)';
+}
+
+modeBtn.addEventListener('click', () => {
+  braille = !braille;
+  renderModeIcon();
+  render();
+});
 
 // Draw the grid straight onto a canvas: one fillText per colour run. This
 // keeps memory flat over hours (no per-frame DOM nodes to allocate and GC).
@@ -47,7 +60,8 @@ function render() {
   const t0 = performance.now();
   const W = sim.W;
   const H = sim.H;
-  const { frame, col } = sim;
+  const glyphs = braille ? sim.dots : sim.frame;
+  const { col } = sim;
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, W * charW, H * fs);
   ctx.font = `${fs}px ${FONT_FAMILY}`;
@@ -59,7 +73,10 @@ function render() {
       const c = col[base + x];
       const x0 = x;
       while (x < W && col[base + x] === c) x++;
-      const run = String.fromCharCode.apply(null, frame.subarray(base + x0, base + x));
+      const slice = glyphs.subarray(base + x0, base + x);
+      const run = braille
+        ? Array.from(slice, (m) => BRAILLE_CHAR[m]).join('')
+        : String.fromCharCode.apply(null, slice);
       ctx.fillStyle = colorOf(c);
       ctx.fillText(run, x0 * charW, y * fs);
     }
@@ -124,9 +141,8 @@ function step() {
 
 function renderPatternIcon() {
   const p = PATTERNS[patternIndex];
-  patternIcon.textContent = p.icon;
-  patternBtn.title = 'Patrón: ' + p.name;
-  patternBtn.setAttribute('aria-label', 'Cambiar patrón (' + p.name + ')');
+  patternBtn.title = 'Simulación: ' + p.name;
+  patternBtn.setAttribute('aria-label', 'Cambiar simulación (' + p.name + ')');
 }
 
 patternBtn.addEventListener('click', () => {
@@ -137,12 +153,9 @@ patternBtn.addEventListener('click', () => {
   renderPatternIcon();
 });
 
-const ICON_ON = " .-.\n(   )))\n `-'";
-const ICON_OFF = " .-.\n(   )))  X\n `-'";
-
 function renderIcon() {
-  soundIcon.textContent = audioOn ? ICON_ON : ICON_OFF;
-  soundBtn.setAttribute('aria-label', audioOn ? 'Silenciar sonido' : 'Activar sonido');
+  soundBtn.title = audioOn ? 'Audio: * (silenciar)' : 'Audio: * (activar)';
+  soundBtn.setAttribute('aria-label', audioOn ? 'Silenciar audio' : 'Activar audio');
 }
 
 // Left click on the culture: organic bite out of the colony + outward push.
@@ -228,6 +241,7 @@ window.addEventListener('keydown', unlockAudio);
 
 function boot() {
   renderPatternIcon();
+  renderModeIcon();
   // Draw and animate immediately; audio must never block the visual loop.
   sim.draw();
   render();

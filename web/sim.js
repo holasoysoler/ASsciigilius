@@ -105,6 +105,23 @@ const zeroStalk = () => ({
 const zeroSpore = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, age: 0, landed: false, wait: 0, col: 0 });
 const zeroDebris = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, col: 0, ch: 46, life: 0, rest: false });
 
+// ttymap-style 2x4 braille dot mask for an ASCII glyph (U+2800 | mask).
+export function glyph_dots(ch) {
+  if (ch === 32) return 0;
+  if (ch === 64 || ch === 35 || ch === 42 || ch === 37) return 0xff;
+  if (ch === 61) return 0x66;
+  if (ch === 45 || ch === 95) return 0x3c;
+  if (ch === 124) return 0x44;
+  if (ch === 47) return 0x90;
+  if (ch === 92) return 0x24;
+  if (ch === 43) return 0x76;
+  if (ch === 111 || ch === 79 || ch === 48 || ch === 56) return 0x77;
+  if (ch === 58) return 0x22;
+  if (ch === 44 || ch === 96) return 0x02;
+  if (ch === 46) return 0x01;
+  return 0x11;
+}
+
 export const PATTERNS = [
   // Same ink field + tip agents + physical debris, different growth rules.
   { name: 'Micelio',  icon: '  .  \n /|\\ \n  |  ', wander: 0.10, speed: 1.00, branch: [0.45, 0.85], gen: 2, branchIn: [18, 38], life: [70, 115],   pulse: [3, 1],  amt: 320, decay: 1, stalks: true,  nucleate: 'colony' },
@@ -130,6 +147,7 @@ export class Sim {
     this.ink = new Uint16Array(this.ncell);
     this.ink_col = new Uint8Array(this.ncell);
     this.frame = new Uint8Array(this.ncell).fill(32);
+    this.dots = new Uint8Array(this.ncell);
     this.col = new Uint8Array(this.ncell);
     this.soil = new Uint8Array(this.ncell).fill(32);
     this.tips = Array.from({ length: this.maxTips }, zeroTip);
@@ -233,6 +251,7 @@ export class Sim {
     if (x < 0 || x >= this.W || y < 0 || y >= this.H) return;
     const i = y * this.W + x;
     this.frame[i] = ch;
+    this.dots[i] = glyph_dots(ch);
     this.col[i] = c;
   }
   spawnDebris(x, y, vx, vy, col, ch, life) {
@@ -864,17 +883,21 @@ export class Sim {
   draw() {
     if (this.cfg.stalks) {
       for (let i = 0; i < this.ncell; i++) {
-        this.frame[i] = this.soil[i];
+        const s = this.soil[i];
+        this.frame[i] = s;
+        this.dots[i] = glyph_dots(s);
         this.col[i] = 0;
       }
     } else {
       this.frame.fill(32);
+      this.dots.fill(0);
       this.col.fill(0);
     }
     for (let i = 0; i < this.ncell; i++) {
       const v = this.ink[i];
       if (v > 0) {
         this.frame[i] = v > 280 ? at('=') : v > 200 ? at('-') : v > 120 ? at(':') : v > 50 ? at('.') : at('`');
+        this.dots[i] = v > 280 ? 0xff : v > 200 ? 0xe7 : v > 120 ? 0x99 : v > 50 ? 0x55 : 0x11;
         this.col[i] = this.ink_col[i];
       }
     }
