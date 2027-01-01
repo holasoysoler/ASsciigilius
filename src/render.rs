@@ -107,12 +107,14 @@ pub fn render(sim: &Sim, mode: Mode, header: &[String]) -> String {
             match mode {
                 Mode::Ascii => out.push(sim.frame[i] as char),
                 Mode::Braille => {
-                    let bits = 0x2800 | sim.dots[i] as u32;
-                    out.push(char::from_u32(bits).unwrap_or(' '));
+                    let mask = sim.dots[i];
+                    if mask == 0 { out.push(' '); }
+                    else { out.push(char::from_u32(0x2800 | mask as u32).unwrap_or(' ')); }
                 }
                 Mode::Tilt3d => {
-                    let bits = 0x2800 | dots[i] as u32;
-                    out.push(char::from_u32(bits).unwrap_or(' '));
+                    let mask = dots[i];
+                    if mask == 0 { out.push(' '); }
+                    else { out.push(char::from_u32(0x2800 | mask as u32).unwrap_or(' ')); }
                 }
             }
         }
