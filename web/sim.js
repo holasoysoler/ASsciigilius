@@ -140,6 +140,8 @@ export class Sim {
     this.debris = Array.from({ length: this.maxDebris }, zeroDebris);
     this.debrisHead = 0;
     this.impactId = 0;
+    this.impactEnergy = 0;
+    this.lastImpact = { mass: 0, x: 0.5, y: 0.5 };
     this.next_colony = 70;
     this.next_stalk = 24;
     this.pool = POOL_INIT;
@@ -542,6 +544,7 @@ export class Sim {
 
   tick() {
     this.tick_n += 1;
+    this.impactEnergy *= 0.88;
     if (this.tick_n % this.cfg.decay === 0) {
       let inkCount = 0, maxR2 = 0, top = this.H;
       const cx = this.W * 0.5, cy = this.H * 0.5;
@@ -853,6 +856,8 @@ export class Sim {
         if (sp.landed) { sp.landed = false; sp.wait = 0; }
       }
     }
+    this.lastImpact = { mass: erased, x: gx / W, y: gy / H };
+    this.impactEnergy = Math.min(1, this.impactEnergy + erased / 45000);
     return erased;
   }
 

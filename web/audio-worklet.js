@@ -35,7 +35,7 @@ class AspSynth extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       const prev = this.st && this.st.tick;
       this.st = e.data;
-      if (!prev || e.data.tick !== prev) this.onTick();
+      if (!prev || e.data.tick !== prev || (e.data.impactId && e.data.impactId !== this.impactId)) this.onTick();
       if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
     };
   }
@@ -55,7 +55,16 @@ class AspSynth extends AudioWorkletProcessor {
         { f: 240, amp: 0.06, dur: 1200 },    // anillos: piedra seca
         { f: 95, amp: 0.09, dur: 2200 },     // biofilm: chasquido húmedo
       ][p];
-      this.events.push({ start: this.t + 0.002, dur: impact.dur / SR, f: impact.f, amp: impact.amp, noise: true });
+      const mass = (st.impact && st.impact.mass) || 0;
+      const scale = Math.min(2.2, Math.max(0.12, mass / 30000));
+      const x = st.impact ? st.impact.x : 0.5;
+      this.events.push({
+        start: this.t + 0.002,
+        dur: impact.dur / SR,
+        f: impact.f * (0.8 + 0.4 * x),
+        amp: impact.amp * scale,
+        noise: true,
+      });
     }
     if (p === 3 && st.tick % 16 === 0) {
       // One bell per deposition band: the same 16-tick pulse that draws the rings.
@@ -108,8 +117,9 @@ class AspSynth extends AudioWorkletProcessor {
       : p === 3 ? 62 + 35 * (((st.tick >> 4) % 7) / 7)
       : p === 4 ? 42 + 20 * (s.tips || 0)
       : 55 + 44 * st.poolFrac;
-    const aDrone = (0.05 + 0.06 * st.poolFrac) * (0.55 + 0.45 * gate);
-    const noiseAmt = p === 4 ? (s.ink || 0) * 25 : st.air;
+    const shock = st.impactEnergy || 0;
+    const aDrone = (0.05 + 0.06 * st.poolFrac) * (0.55 + 0.45 * gate) * (1 - 0.65 * shock);
+    const noiseAmt = (p === 4 ? (s.ink || 0) * 25 : st.air) + shock * 12;
     const fV = [0, 0, 0, 0, 0];
     const aV = [0, 0, 0, 0, 0];
     for (let si = 0; si < 5; si++) {
@@ -119,7 +129,7 @@ class AspSynth extends AudioWorkletProcessor {
         const stage = s.state === 1 ? 0.55 + 0.45 * Math.min(Math.max(s.r / 3.1, 0), 1)
           : s.state === 3 ? 1.5 : 1.0;
         fV[si] = note * stage;
-        aV[si] = 0.035 * gate * (s.state === 4 ? 0.6 : 1.0);
+        aV[si] = 0.035 * gate * (s.state === 4 ? 0.6 : 1.0) * (1 - 0.5 * shock);
       }
     }
 
@@ -133,6 +143,7 @@ class AspSynth extends AudioWorkletProcessor {
       if (this.phDrone > TAU * 1024) this.phDrone -= TAU * 1024;
       if (this.phFifth > TAU * 1024) this.phFifth -= TAU * 1024;
       v += sin(t * 1847) * sin(t * 2953) * 0.004 * noiseAmt * gate;
+      v *= 1 - 0.12 * shock;
       if (p === 1) {
         // Brittle inharmonic shimmer follows the crystal spread.
         const sh = 0.008 + 0.010 * (s.spread || 0);

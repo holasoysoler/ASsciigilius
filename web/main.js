@@ -1,5 +1,5 @@
-import { Sim, cubeHex, PATTERNS } from './sim.js?v=8';
-import { AudioEngine } from './audio.js?v=8';
+import { Sim, cubeHex, PATTERNS } from './sim.js?v=9';
+import { AudioEngine } from './audio.js?v=9';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -157,6 +157,7 @@ document.getElementById('stage').addEventListener('pointerdown', (e) => {
   sim.draw();
   render();
   perf.lastErased = erased;
+  if (audioOn && audio.active) audio.scheduleTick(sim);
 });
 
 function frame(now) {
