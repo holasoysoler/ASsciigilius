@@ -1,12 +1,10 @@
-import { Sim, cubeHex, PATTERNS } from './sim.js?v=10';
-import { AudioEngine } from './audio.js?v=10';
+import { Sim, cubeHex, PATTERNS } from './sim.js?v=11';
+import { AudioEngine } from './audio.js?v=11';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
 const soundBtn = document.getElementById('soundBtn');
-const soundIcon = document.getElementById('soundIcon');
 const patternBtn = document.getElementById('patternBtn');
-const patternIcon = document.getElementById('patternIcon');
 const modeBtn = document.getElementById('modeBtn');
 
 const FONT_FAMILY = '"DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -46,8 +44,7 @@ BRAILLE_CHAR[0] = ' ';
 for (let m = 1; m < 256; m++) BRAILLE_CHAR[m] = String.fromCharCode(0x2800 | m);
 
 function renderModeIcon() {
-  modeBtn.textContent = braille ? '▣' : '▦';
-  modeBtn.title = braille ? 'Vista: Braille (clic para ASCII)' : 'Vista: ASCII (clic para Braille)';
+  modeBtn.title = braille ? 'Estilo: Braille (%)' : 'Estilo: ASCII (%)';
 }
 
 modeBtn.addEventListener('click', () => {
@@ -144,9 +141,8 @@ function step() {
 
 function renderPatternIcon() {
   const p = PATTERNS[patternIndex];
-  patternIcon.textContent = p.icon;
-  patternBtn.title = 'Patrón: ' + p.name;
-  patternBtn.setAttribute('aria-label', 'Cambiar patrón (' + p.name + ')');
+  patternBtn.title = 'Simulación: ' + p.name;
+  patternBtn.setAttribute('aria-label', 'Cambiar simulación (' + p.name + ')');
 }
 
 patternBtn.addEventListener('click', () => {
@@ -157,12 +153,9 @@ patternBtn.addEventListener('click', () => {
   renderPatternIcon();
 });
 
-const ICON_ON = " .-.\n(   )))\n `-'";
-const ICON_OFF = " .-.\n(   )))  X\n `-'";
-
 function renderIcon() {
-  soundIcon.textContent = audioOn ? ICON_ON : ICON_OFF;
-  soundBtn.setAttribute('aria-label', audioOn ? 'Silenciar sonido' : 'Activar sonido');
+  soundBtn.title = audioOn ? 'Audio: * (silenciar)' : 'Audio: * (activar)';
+  soundBtn.setAttribute('aria-label', audioOn ? 'Silenciar audio' : 'Activar audio');
 }
 
 // Left click on the culture: organic bite out of the colony + outward push.

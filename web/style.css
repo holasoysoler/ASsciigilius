@@ -28,29 +28,9 @@ html, body {
   user-select: none;
 }
 
-#soundBtn, #patternBtn {
+#patternBtn, #modeBtn, #soundBtn {
   position: fixed;
   top: 14px;
-  padding: 6px 8px;
-  margin: 0;
-  background: transparent;
-  border: 0;
-  color: #ffffff;
-  cursor: pointer;
-  opacity: 0.85;
-  z-index: 2;
-}
-
-#soundBtn { right: 16px; }
-#patternBtn { left: 16px; }
-
-#soundBtn:hover, #patternBtn:hover, #modeBtn:hover { opacity: 1; }
-
-#modeBtn {
-  position: fixed;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
   width: 26px;
   height: 26px;
   margin: 0;
@@ -68,12 +48,8 @@ html, body {
   z-index: 2;
 }
 
-#soundBtn pre, #patternBtn pre {
-  margin: 0;
-  font-family: "DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.05;
-  white-space: pre;
-  color: #ffffff;
-  text-align: left;
-}
+#patternBtn { left: 16px; }
+#modeBtn { left: 50%; transform: translateX(-50%); }
+#soundBtn { right: 16px; }
+
+#patternBtn:hover, #modeBtn:hover, #soundBtn:hover { opacity: 1; }
