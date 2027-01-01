@@ -1,7 +1,7 @@
 // Main-thread side of the persistent AudioWorklet synth. Each animation tick
 // posts a tiny state snapshot instead of allocating an audio buffer.
 
-import { POOL_MAX } from './sim.js?v=7';
+import { POOL_MAX } from './sim.js?v=8';
 
 export class AudioEngine {
   constructor() {
@@ -22,7 +22,7 @@ export class AudioEngine {
       this.master.gain.value = 0.9;
       this.master.connect(this.ctx.destination);
       try {
-        await this.ctx.audioWorklet.addModule(new URL('./audio-worklet.js?v=7', import.meta.url));
+        await this.ctx.audioWorklet.addModule(new URL('./audio-worklet.js?v=8', import.meta.url));
         this.node = new AudioWorkletNode(this.ctx, 'asp-synth', {
           numberOfInputs: 0,
           numberOfOutputs: 1,

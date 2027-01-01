@@ -147,7 +147,7 @@ export class Sim {
     this.bio_mdot = 0;
     this.bio_gate = 1;
 
-    this.buildSoil();
+    if (this.cfg.stalks) this.buildSoil();
     this.nucleate(this.W / 2 + this.rngR(-14, 14));
   }
 
@@ -164,10 +164,10 @@ export class Sim {
       const y = cy === null ? this.rngR(10, this.H - 10) : cy;
       for (let k = 0; k < 2; k++) this.addTip(x, y, k * PI, life, 0, col);
     } else if (cfg.nucleate === 'fan') {
-      const y = cy === null ? this.GROUND - 1 : cy;
+      const y = cy === null ? this.H - 2 : cy;
       for (let k = 0; k < 3; k++) this.addTip(x + (k - 1) * 1.5, y, -PI / 2 + (k - 1) * 0.25, life, 0, col);
     } else if (cfg.nucleate === 'mat') {
-      for (let k = 0; k < 4; k++) this.addTip(x + this.rngR(-6, 6), this.GROUND - 1, -PI / 2 + this.rngR(-0.35, 0.35), life, 0, col);
+      for (let k = 0; k < 4; k++) this.addTip(x + this.rngR(-6, 6), this.H - 2, -PI / 2 + this.rngR(-0.35, 0.35), life, 0, col);
     } else {
       this.spawnColony(x, 0, cy);
     }
@@ -605,6 +605,7 @@ export class Sim {
   }
 
   tickDebris() {
+    const hasSoil = this.cfg.stalks;
     const floor = this.GROUND - 0.5;
     for (let i = 0; i < this.maxDebris; i++) {
       const d = this.debris[i];
@@ -622,7 +623,7 @@ export class Sim {
       d.y += d.vy;
       if (d.x < 1) { d.x = 1; d.vx = Math.abs(d.vx) * 0.4; }
       else if (d.x > this.W - 2) { d.x = this.W - 2; d.vx = -Math.abs(d.vx) * 0.4; }
-      if (d.y >= floor) {
+      if (hasSoil && d.y >= floor) {
         d.y = floor;
         if (Math.abs(d.vy) > 0.25) {
           d.vy = -Math.abs(d.vy) * 0.35;
@@ -630,6 +631,8 @@ export class Sim {
         } else {
           d.vy = 0; d.vx *= 0.6; d.rest = true;
         }
+      } else if (!hasSoil && d.y > this.H + 2) {
+        d.on = false;
       }
     }
   }
@@ -854,9 +857,14 @@ export class Sim {
   }
 
   draw() {
-    for (let i = 0; i < this.ncell; i++) {
-      this.frame[i] = this.soil[i];
-      this.col[i] = 0;
+    if (this.cfg.stalks) {
+      for (let i = 0; i < this.ncell; i++) {
+        this.frame[i] = this.soil[i];
+        this.col[i] = 0;
+      }
+    } else {
+      this.frame.fill(32);
+      this.col.fill(0);
     }
     for (let i = 0; i < this.ncell; i++) {
       const v = this.ink[i];
