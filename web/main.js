@@ -117,6 +117,15 @@ function renderIcon() {
   soundBtn.setAttribute('aria-label', audioOn ? 'Silenciar sonido' : 'Activar sonido');
 }
 
+// Left click on the culture: organic bite out of the colony + outward push.
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !sim) return;
+  const rect = canvas.getBoundingClientRect();
+  const gx = ((e.clientX - rect.left) / rect.width) * sim.W;
+  const gy = ((e.clientY - rect.top) / rect.height) * sim.H;
+  sim.impact(gx, gy);
+});
+
 function frame(now) {
   if (running) {
     acc += now - last;

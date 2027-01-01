@@ -602,6 +602,109 @@ export class Sim {
     }
   }
 
+  // Organic destruction around a click: erases mycelium in a lobed radius,
+  // kills tips, breaks stalks (releasing their conidia as pushed spores) and
+  // shoves nearby spores outward.
+  impact(gx, gy) {
+    const W = this.W;
+    const H = this.H;
+    const phase = this.tick_n * 0.7;
+    const baseR = 5.5;
+    let erased = 0;
+
+    const x0 = Math.max(0, Math.floor(gx - 12));
+    const x1 = Math.min(W - 1, Math.ceil(gx + 12));
+    const y0 = Math.max(0, Math.floor(gy - 12));
+    const y1 = Math.min(H - 1, Math.ceil(gy + 12));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x - gx) * 0.6;
+        const dy = y - gy;
+        const r = Math.sqrt(dx * dx + dy * dy);
+        const th = Math.atan2(dy, dx);
+        const lobe = 1.6 * Math.sin(th * 3 + phase) + 0.9 * Math.sin(th * 5 - phase * 1.7);
+        if (r < baseR + lobe) {
+          const i = y * W + x;
+          if (this.ink[i] > 0) {
+            this.ink[i] = 0;
+            this.ink_col[i] = 0;
+            erased++;
+          }
+        }
+      }
+    }
+
+    // tips inside the blast die; tips at the rim are pushed outward
+    for (let i = 0; i < this.n_tips; i++) {
+      const t = this.tips[i];
+      if (!t.on) continue;
+      const dx = (t.x - gx) * 0.6;
+      const dy = t.y - gy;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      const th = Math.atan2(dy, dx);
+      const rad = baseR + 1.5 + 1.5 * Math.sin(th * 3 + phase);
+      if (r < rad) {
+        t.on = false;
+      } else if (r < rad + 7) {
+        const f = (1 - (r - rad) / 7) * 1.6;
+        t.ang = th + this.rngR(-0.35, 0.35);
+        t.x += Math.cos(t.ang) * f;
+        t.y += Math.sin(t.ang) * f;
+      }
+    }
+
+    // stalks touched by the click break apart; their conidia scatter outward
+    for (let si = 0; si < MAX_STALKS; si++) {
+      const s = this.stalks[si];
+      if (!s.on) continue;
+      const topY = this.GROUND - s.grown;
+      const sway = Math.sin(s.age * 0.045 + s.phase) * 1.3;
+      const yy = Math.max(topY, Math.min(this.GROUND, gy));
+      const sx = s.bx + sway * ((this.GROUND - yy) / Math.max(1, s.height));
+      const sd = Math.sqrt(((sx - gx) * 0.6) ** 2 + (yy - gy) ** 2);
+      const hd = Math.sqrt(((s.bx + sway - gx) * 0.6) ** 2 + (topY - s.r - gy) ** 2);
+      if (sd < baseR + 1 || hd < baseR + s.r) {
+        const c = this.center(s);
+        for (let k = 0; k < s.np; k++) {
+          const ph = s.ph[k];
+          const n = Math.floor(ph.cur);
+          if (n <= 0) continue;
+          const slot = this.freeSpore();
+          if (slot < 0) break;
+          const d = s.r * 0.82 + 1.25 + (n - 1) * 1.22;
+          const p = radial(c.x, c.y, ph.ang, d);
+          const ox = (p.x - gx) * 0.6;
+          const oy = p.y - gy;
+          const od = Math.sqrt(ox * ox + oy * oy) + 0.01;
+          this.spores[slot] = {
+            on: true, x: p.x, y: p.y,
+            vx: (ox / od) * 1.0 + this.rngR(-0.12, 0.12),
+            vy: (oy / od) * 0.6 - 0.15,
+            age: 0, landed: false, wait: 0, col: tint(ph.col, 1),
+          };
+        }
+        s.on = false;
+      }
+    }
+
+    // nearby spores get shoved away and wake up if they were resting
+    for (let i = 0; i < this.maxSpores; i++) {
+      const sp = this.spores[i];
+      if (!sp.on) continue;
+      const dx = (sp.x - gx) * 0.6;
+      const dy = sp.y - gy;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      if (r < baseR + 9) {
+        const d = r + 0.01;
+        const force = (1 - r / (baseR + 9)) * 1.8;
+        sp.vx += (dx / d) * force;
+        sp.vy += (dy / d) * force - 0.15;
+        if (sp.landed) { sp.landed = false; sp.wait = 0; }
+      }
+    }
+    return erased;
+  }
+
   draw() {
     for (let i = 0; i < this.ncell; i++) {
       this.frame[i] = this.soil[i];
