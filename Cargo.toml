@@ -1,0 +1,11 @@
+[package]
+name = "asciigilius"
+version = "0.2.0"
+edition = "2021"
+description = "Infinite generative Aspergillus oryzae cycle in terminal ASCII/braille with generative sound"
+
+[dependencies]
+crossterm = "0.29"
+
+[profile.release]
+opt-level = 3
