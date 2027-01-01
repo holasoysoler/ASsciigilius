@@ -495,6 +495,14 @@ export class Sim {
     this.tickBiomass();
     this.tickTips();
 
+    // Never leave an empty screen waiting for the next colony timer.
+    let liveTips = 0;
+    for (let i = 0; i < this.n_tips; i++) if (this.tips[i].on) liveTips++;
+    if (liveTips === 0) {
+      this.compactTips();
+      this.spawnColony(this.rngR(12, this.W - 12), 0);
+    }
+
     if (this.tick_n >= this.next_colony) {
       if (this.n_tips < Math.floor(this.maxTips * 0.55)) {
         const cx = this.rngR(12, this.W - 12);
