@@ -1,9 +1,14 @@
 import { Sim, cubeHex } from './sim.js';
 import { AudioEngine } from './audio.js';
 
-const screen = document.getElementById('screen');
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d', { alpha: false });
 const soundBtn = document.getElementById('soundBtn');
 const soundIcon = document.getElementById('soundIcon');
+
+const FONT_FAMILY = '"DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+const BG = '#07090b';
+const INK = '#8a8f7c';
 
 const params = new URLSearchParams(location.search);
 let seed;
@@ -20,49 +25,66 @@ let sim = null;
 const audio = new AudioEngine();
 window.__asp = { sim, audio };
 
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const hexCache = new Array(256).fill(null);
+function colorOf(c) {
+  if (c === 0) return INK;
+  let h = hexCache[c];
+  if (!h) { h = cubeHex(c) || INK; hexCache[c] = h; }
+  return h;
+}
 
-// Turn the 100x40 frame into one <pre> with one <span> per colour run.
+let fs = 10;
+let charW = 6;
+
+// Draw the grid straight onto a canvas: one fillText per colour run. This
+// keeps memory flat over hours (no per-frame DOM nodes to allocate and GC).
 function render() {
+  if (!sim) return;
+  const W = sim.W;
+  const H = sim.H;
   const { frame, col } = sim;
-  const rows = [];
-  for (let y = 0; y < sim.H; y++) {
-    let out = '';
-    let cur = -1;
-    let chunk = '';
-    const W = sim.W;
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      const c = col[i];
-      if (c !== cur) {
-        if (chunk) {
-          out += cur === 0 ? esc(chunk) : `<span style="color:${cubeHex(cur) || 'inherit'}">${esc(chunk)}</span>`;
-          chunk = '';
-        }
-        cur = c;
-      }
-      chunk += String.fromCharCode(frame[i]);
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, W * charW, H * fs);
+  ctx.font = `${fs}px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'top';
+  for (let y = 0; y < H; y++) {
+    const base = y * W;
+    let x = 0;
+    while (x < W) {
+      const c = col[base + x];
+      const x0 = x;
+      while (x < W && col[base + x] === c) x++;
+      const run = String.fromCharCode.apply(null, frame.subarray(base + x0, base + x));
+      ctx.fillStyle = colorOf(c);
+      ctx.fillText(run, x0 * charW, y * fs);
     }
-    if (chunk) {
-      out += cur === 0 ? esc(chunk) : `<span style="color:${cubeHex(cur) || 'inherit'}">${esc(chunk)}</span>`;
-    }
-    rows.push(out);
   }
-  screen.innerHTML = rows.join('\n');
 }
 
 function fit() {
   // both axes follow the viewport: the grid fills the whole screen
-  const fs = Math.max(6, Math.min(11, Math.floor(window.innerHeight / 70)));
-  screen.style.setProperty('--fs', fs + 'px');
-  const cols = Math.max(100, Math.floor(window.innerWidth / (fs * 0.601)));
+  fs = Math.max(6, Math.min(11, Math.floor(window.innerHeight / 70)));
+  ctx.font = `${fs}px ${FONT_FAMILY}`;
+  charW = ctx.measureText('M').width || fs * 0.601;
+  const cols = Math.max(100, Math.floor(window.innerWidth / charW));
   const rows = Math.max(40, Math.floor(window.innerHeight / fs));
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.style.width = Math.round(cols * charW) + 'px';
+  canvas.style.height = Math.round(rows * fs) + 'px';
+  canvas.width = Math.max(1, Math.round(cols * charW * dpr));
+  canvas.height = Math.max(1, Math.round(rows * fs * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `${fs}px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'top';
+
   if (!sim || sim.W !== cols || sim.H !== rows) {
     sim = new Sim(seed, cols, rows);
     window.__asp.sim = sim;
   }
   return cols;
 }
+
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);

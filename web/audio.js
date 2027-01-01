@@ -67,6 +67,8 @@ export class AudioEngine {
     if (!this.active || !this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.nextTime < now) this.nextTime = now + 0.03;
+    // never let a stalled main thread queue audio far into the future
+    if (this.nextTime > now + 0.4) this.nextTime = now + 0.03;
 
     const mix = new Float32Array(NSAMP);
     const t0 = sim.tick_n * 0.1;
@@ -128,6 +130,7 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.master);
+    src.onended = () => { try { src.disconnect(); } catch (e) {} };
     src.start(this.nextTime);
     this.nextTime += 0.1;
   }

@@ -22,17 +22,9 @@ html, body {
 }
 
 #screen {
-  --fs: 9px;
-  margin: 0;
-  font-family: "DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  font-size: var(--fs);
-  line-height: 1;
-  letter-spacing: 0;
-  white-space: pre;
-  color: var(--ink);
+  display: block;
+  background: var(--bg);
   user-select: none;
-  text-rendering: optimizeSpeed;
-  font-variant-ligatures: none;
 }
 
 #soundBtn {
@@ -46,6 +38,7 @@ html, body {
   color: #ffffff;
   cursor: pointer;
   opacity: 0.85;
+  z-index: 2;
 }
 
 #soundBtn:hover { opacity: 1; }
