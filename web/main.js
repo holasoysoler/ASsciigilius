@@ -1,5 +1,5 @@
-import { Sim, cubeHex } from './sim.js';
-import { AudioEngine } from './audio.js';
+import { Sim, cubeHex } from './sim.js?v=2';
+import { AudioEngine } from './audio.js?v=2';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -23,7 +23,9 @@ if (seedParam && /^\d+$/.test(seedParam)) {
 
 let sim = null;
 const audio = new AudioEngine();
-window.__asp = { sim, audio };
+const perf = { renderMs: 0, tickMs: 0, drawMs: 0, frames: 0, lastErased: 0 };
+const impacts = [];
+window.__asp = { sim, audio, perf };
 
 const hexCache = new Array(256).fill(null);
 function colorOf(c) {
@@ -40,6 +42,7 @@ let charW = 6;
 // keeps memory flat over hours (no per-frame DOM nodes to allocate and GC).
 function render() {
   if (!sim) return;
+  const t0 = performance.now();
   const W = sim.W;
   const H = sim.H;
   const { frame, col } = sim;
@@ -59,6 +62,18 @@ function render() {
       ctx.fillText(run, x0 * charW, y * fs);
     }
   }
+  const now = performance.now();
+  for (let i = impacts.length - 1; i >= 0; i--) {
+    const im = impacts[i];
+    const age = (now - im.t0) / 450;
+    if (age >= 1) { impacts.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(im.gx * charW, im.gy * fs, 8 + 34 * age, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 220, 120, ${(1 - age) * 0.65})`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  perf.renderMs = perf.renderMs * 0.8 + (performance.now() - t0) * 0.2;
 }
 
 function fit() {
@@ -69,7 +84,9 @@ function fit() {
   const cols = Math.max(100, Math.floor(window.innerWidth / charW));
   const rows = Math.max(40, Math.floor(window.innerHeight / fs));
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // ~6k fillText calls per frame on a full screen; DPR=2 quadruples pixel
+  // work and stalls the main thread, which also starves the audio worklet.
+  const dpr = 1;
   canvas.style.width = Math.round(cols * charW) + 'px';
   canvas.style.height = Math.round(rows * fs) + 'px';
   canvas.width = Math.max(1, Math.round(cols * charW * dpr));
@@ -103,9 +120,14 @@ let acc = 0;
 let last = performance.now();
 
 function step() {
+  let t0 = performance.now();
   sim.tick();
+  perf.tickMs = perf.tickMs * 0.8 + (performance.now() - t0) * 0.2;
+  t0 = performance.now();
   sim.draw();
+  perf.drawMs = perf.drawMs * 0.8 + (performance.now() - t0) * 0.2;
   render();
+  perf.frames++;
   if (audioOn && audio.active) audio.scheduleTick(sim);
 }
 
@@ -118,23 +140,28 @@ function renderIcon() {
 }
 
 // Left click on the culture: organic bite out of the colony + outward push.
-canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !sim) return;
+// Bound to #stage so clicks in the viewport margins around the canvas work too.
+document.getElementById('stage').addEventListener('pointerdown', (e) => {
+  if (!sim || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const rect = canvas.getBoundingClientRect();
   const gx = ((e.clientX - rect.left) / rect.width) * sim.W;
   const gy = ((e.clientY - rect.top) / rect.height) * sim.H;
-  sim.impact(gx, gy);
+  if (gx < 0 || gy < 0 || gx > sim.W || gy > sim.H) return;
+  const erased = sim.impact(gx, gy);
+  impacts.push({ gx, gy, t0: performance.now() });
+  sim.draw();
+  render();
+  perf.lastErased = erased;
 });
 
 function frame(now) {
   if (running) {
-    acc += now - last;
-    if (acc > 500) acc = 500;
-    let guard = 0;
-    while (acc >= 100 && guard < 5) {
+    // One step per frame: never burst up to 5 catch-up renders, which
+    // starved the main thread and flooded the worklet with snapshots.
+    acc += Math.min(now - last, 100);
+    if (acc >= 100) {
       acc -= 100;
       step();
-      guard++;
     }
   }
   last = now;

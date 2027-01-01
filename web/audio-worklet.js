@@ -4,6 +4,14 @@
 
 const SR = sampleRate;
 const TAU = Math.PI * 2;
+const SIN_N = 4096;
+const SIN = new Float32Array(SIN_N);
+for (let i = 0; i < SIN_N; i++) SIN[i] = Math.sin((i / SIN_N) * TAU);
+const sin = (ph) => {
+  let i = Math.floor((ph * (SIN_N / TAU)) % SIN_N);
+  if (i < 0) i += SIN_N;
+  return SIN[i];
+};
 
 function noteOfColor(c) {
   const v = c < 16 ? 0 : c - 16;
@@ -27,6 +35,7 @@ class AspSynth extends AudioWorkletProcessor {
       const prev = this.st && this.st.tick;
       this.st = e.data;
       if (!prev || e.data.tick !== prev) this.onTick();
+      if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
     };
   }
 
@@ -79,18 +88,21 @@ class AspSynth extends AudioWorkletProcessor {
     for (let i = 0; i < n; i++) {
       this.t += dt;
       const t = this.t;
-      const trem = gate < 0.999 ? 1 - (1 - gate) * 0.5 * (1 + Math.sin(TAU * 3 * t)) : 1;
-      let v = (Math.sin(this.phDrone) * 0.75 + Math.sin(this.phFifth) * 0.25) * aDrone * trem;
+      const trem = gate < 0.999 ? 1 - (1 - gate) * 0.5 * (1 + sin(TAU * 3 * t)) : 1;
+      let v = (sin(this.phDrone) * 0.75 + sin(this.phFifth) * 0.25) * aDrone * trem;
       this.phDrone += TAU * fDrone * dt;
       this.phFifth += TAU * fDrone * 1.5 * dt;
-      v += Math.sin(t * 1847) * Math.sin(t * 2953) * 0.004 * st.air * gate;
+      if (this.phDrone > TAU * 1024) this.phDrone -= TAU * 1024;
+      if (this.phFifth > TAU * 1024) this.phFifth -= TAU * 1024;
+      v += sin(t * 1847) * sin(t * 2953) * 0.004 * st.air * gate;
       for (let si = 0; si < 5; si++) {
         if (aV[si] > 0) {
           const ph = this.phV[si];
-          const harm = Math.sin(ph) + 0.35 * Math.sin(ph * 2)
-            + (st.stalks[si].state === 3 ? 0.2 * Math.sin(ph * 3) : 0);
+          const harm = sin(ph) + 0.35 * sin(ph * 2)
+            + (st.stalks[si].state === 3 ? 0.2 * sin(ph * 3) : 0);
           v += harm * aV[si];
           this.phV[si] = ph + TAU * fV[si] * dt;
+          if (this.phV[si] > TAU * 1024) this.phV[si] -= TAU * 1024;
         }
       }
       out[i] = v > 0.95 ? 0.95 : v < -0.95 ? -0.95 : v;
@@ -108,7 +120,7 @@ class AspSynth extends AudioWorkletProcessor {
         for (let i = s0; i < s1; i++) {
           const tt = blockStart + i * dt - ev.start;
           const env = 1 - tt / ev.dur;
-          let v = out[i] + Math.sin(TAU * ev.f * tt) * ev.amp * env * env;
+          let v = out[i] + sin(TAU * ev.f * tt) * ev.amp * env * env;
           out[i] = v > 0.95 ? 0.95 : v < -0.95 ? -0.95 : v;
         }
         if (ev.start + ev.dur >= this.t) remaining.push(ev);

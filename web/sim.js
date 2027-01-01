@@ -609,13 +609,14 @@ export class Sim {
     const W = this.W;
     const H = this.H;
     const phase = this.tick_n * 0.7;
-    const baseR = 5.5;
+    const baseR = Math.max(5.5, Math.min(this.W, this.H) * 0.14);
+    const pad = Math.ceil(baseR + 12);
     let erased = 0;
 
-    const x0 = Math.max(0, Math.floor(gx - 12));
-    const x1 = Math.min(W - 1, Math.ceil(gx + 12));
-    const y0 = Math.max(0, Math.floor(gy - 12));
-    const y1 = Math.min(H - 1, Math.ceil(gy + 12));
+    const x0 = Math.max(0, Math.floor(gx - pad));
+    const x1 = Math.min(W - 1, Math.ceil(gx + pad));
+    const y0 = Math.max(0, Math.floor(gy - pad));
+    const y1 = Math.min(H - 1, Math.ceil(gy + pad));
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const dx = (x - gx) * 0.6;
@@ -645,8 +646,8 @@ export class Sim {
       const rad = baseR + 1.5 + 1.5 * Math.sin(th * 3 + phase);
       if (r < rad) {
         t.on = false;
-      } else if (r < rad + 7) {
-        const f = (1 - (r - rad) / 7) * 1.6;
+      } else if (r < rad + baseR) {
+        const f = (1 - (r - rad) / baseR) * 1.6;
         t.ang = th + this.rngR(-0.35, 0.35);
         t.x += Math.cos(t.ang) * f;
         t.y += Math.sin(t.ang) * f;
@@ -694,9 +695,9 @@ export class Sim {
       const dx = (sp.x - gx) * 0.6;
       const dy = sp.y - gy;
       const r = Math.sqrt(dx * dx + dy * dy);
-      if (r < baseR + 9) {
+      if (r < baseR * 2.5) {
         const d = r + 0.01;
-        const force = (1 - r / (baseR + 9)) * 1.8;
+        const force = (1 - r / (baseR * 2.5)) * 1.8;
         sp.vx += (dx / d) * force;
         sp.vy += (dy / d) * force - 0.15;
         if (sp.landed) { sp.landed = false; sp.wait = 0; }
