@@ -979,6 +979,7 @@ impl Sim {
 /// ttymap-style 2x4 braille dot mask (U+2800 | mask) for an ASCII glyph.
 pub fn glyph_dots(ch: u8) -> u8 {
     match ch {
+        b' ' => 0,
         b'@' | b'#' | b'*' | b'%' => 0xff,
         b'=' => 0x66,
         b'-' | b'_' => 0x3c,
