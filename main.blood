@@ -1,0 +1,1005 @@
+namespace aspergillus_ascii
+
+// Infinite, self-generating ASCII animation of the asexual cycle of
+// Aspergillus oryzae: germ tube -> branching septate mycelium -> foot cell ->
+// aerial stalk -> globose vesicle -> phialides -> basipetal conidial chains ->
+// nuclear traffic (bright glints) -> dry dispersal -> landing -> new colony.
+//
+// Everything is procedural. No two runs share a seed, and the world keeps
+// cycling with no end frame. Pure ASCII glyphs, no colour.
+
+const W: u64 = 100
+const H: u64 = 40
+const NCELL: u64 = 4000
+const GROUND: u64 = 34
+const MAX_TIPS: u64 = 140
+const MAX_STALKS: u64 = 5
+const MAX_SPORES: u64 = 70
+const MAX_PH: u64 = 11
+const TICK_NS: i64 = 100000000
+const PI: f64 = 3.141592653589793
+
+// Mass balance m_dot = rho * A * v applied to the fungus itself.
+// Growth velocities are solved from the biomass flux: v = m_dot / (rho * A).
+// Every structure draws its flux from one shared pool, so colonies, stalks,
+// vesicles, phialides and spores compete and pass mass to one another.
+const RHO_BIO: f64 = 1100.0
+const BIO_DT: f64 = 360.0
+const ROW_M: f64 = 0.0001
+const R_TIP: f64 = 0.0000015
+const R_STALK: f64 = 0.000005
+const R_PH: f64 = 0.000001
+const R_CONID: f64 = 0.0000025
+const M_TIP: f64 = 0.0000000000000006
+const M_STALK: f64 = 0.0000000000000055
+const M_PH: f64 = 0.00000000000000004
+const M_CHAIN: f64 = 0.000000000000000011
+const M_VES: f64 = 0.00000000002
+const R_VES0: f64 = 0.00002
+const POOL_REGEN: f64 = 0.000000000022
+const POOL_MAX: f64 = 0.00000008
+const POOL_INIT: f64 = 0.00000002
+
+@derive(Copy)
+struct Rng { s: u64 }
+
+@overflow(wrap)
+fn Rng.u64(mut r: Rng) -> u64 {
+    r.s = r.s * 6364136223846793005 + 1442695040888963407
+    r.s
+}
+
+fn Rng.f(mut r: Rng) -> f64 {
+    (r.u64() >> 11).to_f64() / 9007199254740992.0
+}
+
+fn Rng.r(mut r: Rng, lo: f64, hi: f64) -> f64 {
+    lo + (hi - lo) * r.f()
+}
+
+fn Rng.frac(mut r: Rng, n: u64) -> u64 {
+    r.u64() % n
+}
+
+fn cube_encode(r: u64, g: u64, b: u64) -> u8 {
+    (16 + 36 * r + 6 * g + b).to_u8()
+}
+
+// A fresh random xterm-256 colour: a bright, saturated cube entry.
+fn Rng.color(mut r: Rng) -> u8 {
+    let a = 2 + r.frac(4)
+    let b = 1 + r.frac(4)
+    let c = 1 + r.frac(3)
+    let h = r.frac(3)
+    if h == 0 { cube_encode(a, b, c) }
+    else if h == 1 { cube_encode(b, a, c) }
+    else { cube_encode(c, b, a) }
+}
+
+fn tint(c: u8, d: i64) -> u8 {
+    if c < 16 { return c }
+    let v = (c - 16).to_u64()
+    let r = std.f64.clamp((v / 36).to_f64() + d.to_f64(), 0.0, 5.0).to_u64()
+    let g = std.f64.clamp(((v / 6) % 6).to_f64() + d.to_f64(), 0.0, 5.0).to_u64()
+    let b = std.f64.clamp((v % 6).to_f64() + d.to_f64(), 0.0, 5.0).to_u64()
+    cube_encode(r, g, b)
+}
+
+fn shade_color(c: u8, lum: f64) -> u8 {
+    if c < 16 { return c }
+    let v = (c - 16).to_u64()
+    let k = 0.30 + 0.70 * std.f64.clamp(lum, 0.0, 1.0)
+    let r = std.f64.clamp((v / 36).to_f64() * k + 0.35, 0.0, 5.0).to_u64()
+    let g = std.f64.clamp(((v / 6) % 6).to_f64() * k + 0.35, 0.0, 5.0).to_u64()
+    let b = std.f64.clamp((v % 6).to_f64() * k + 0.35, 0.0, 5.0).to_u64()
+    cube_encode(r, g, b)
+}
+
+// Offspring drift: each new structure inherits its parent's colour with a
+// small random mutation, so lineages slowly evolve as they reproduce.
+fn mutate_color(mut r: Rng, c: u8) -> u8 {
+    if c < 16 { return c }
+    let v = (c - 16).to_u64()
+    let d0 = r.frac(3).to_i64() - 1
+    let d1 = r.frac(3).to_i64() - 1
+    let d2 = r.frac(3).to_i64() - 1
+    let rr = std.f64.clamp((v / 36).to_f64() + d0.to_f64(), 0.0, 5.0).to_u64()
+    let gg = std.f64.clamp(((v / 6) % 6).to_f64() + d1.to_f64(), 0.0, 5.0).to_u64()
+    let bb = std.f64.clamp((v % 6).to_f64() + d2.to_f64(), 0.0, 5.0).to_u64()
+    if rr + gg + bb == 0 { cube_encode(1, 0, 0) } else { cube_encode(rr, gg, bb) }
+}
+
+@derive(Copy)
+struct Pt { x: f64, y: f64 }
+
+@derive(Copy)
+struct Tip {
+    on: bool
+    x: f64
+    y: f64
+    ang: f64
+    life: u64
+    gen: u64
+    branch_in: u64
+    col: u8
+}
+
+@derive(Copy)
+struct Phialide {
+    on: bool
+    ang: f64
+    len: u64
+    cur: f64
+    delay: u64
+    seed: u64
+    col: u8
+    grow: f64
+}
+
+@derive(Copy)
+struct Stalk {
+    on: bool
+    bx: f64
+    phase: f64
+    height: f64
+    grown: f64
+    age: u64
+    state: u64
+    t: u64
+    r: f64
+    r_m: f64
+    np: u64
+    hold: u64
+    col: u8
+    ph: [Phialide; 11]
+}
+
+@derive(Copy)
+struct Spore {
+    on: bool
+    x: f64
+    y: f64
+    vx: f64
+    vy: f64
+    age: u64
+    landed: bool
+    wait: u64
+    col: u8
+}
+
+struct State {
+    rng: Rng
+    tick: u64
+    ink: [u16; 4000]
+    ink_col: [u8; 4000]
+    frame: [u8; 4000]
+    col: [u8; 4000]
+    soil: [u8; 4000]
+    tips: [Tip; 140]
+    n_tips: u64
+    stalks: [Stalk; 5]
+    spores: [Spore; 70]
+    next_colony: u64
+    next_stalk: u64
+    pool: f64
+    bio_m: f64
+    bio_mdot: f64
+    bio_gate: f64
+}
+
+fn zero_tip() -> Tip {
+    Tip { on: false, x: 0.0, y: 0.0, ang: 0.0, life: 0, gen: 0, branch_in: 0, col: 0 }
+}
+
+fn zero_ph() -> Phialide {
+    Phialide { on: false, ang: 0.0, len: 0, cur: 0.0, delay: 0, seed: 0, col: 0, grow: 0.0 }
+}
+
+fn zero_stalk() -> Stalk {
+    Stalk {
+        on: false, bx: 0.0, phase: 0.0, height: 0.0, grown: 0.0, age: 0, state: 0,
+        t: 0, r: 0.0, r_m: 0.0, np: 0, hold: 0, col: 0, ph: [zero_ph(); 11],
+    }
+}
+
+fn zero_spore() -> Spore {
+    Spore { on: false, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, age: 0, landed: false, wait: 0, col: 0 }
+}
+
+fn iround(v: f64) -> i64 {
+    if v >= 0.0 { (v + 0.5).to_i64() } else { (v - 0.5).to_i64() }
+}
+
+fn at(s: str) -> u8 { s.byte(0) }
+
+fn shade_ch(v: f64) -> u8 {
+    if v > 0.84 { at("@") }
+    else if v > 0.72 { at("#") }
+    else if v > 0.60 { at("*") }
+    else if v > 0.48 { at("+") }
+    else if v > 0.36 { at("=") }
+    else if v > 0.25 { at("-") }
+    else if v > 0.14 { at(":") }
+    else { at(".") }
+}
+
+fn radial(cx: f64, cy: f64, a: f64, d: f64) -> Pt {
+    // Characters are roughly twice as tall as wide; expand x by 2 so rays are
+    // visually radial on a fixed-pitch terminal grid.
+    Pt { x: cx + a.cos() * d * 2.0, y: cy + a.sin() * d }
+}
+
+fn ease_out(p: f64) -> f64 {
+    let c = std.f64.clamp(p, 0.0, 1.0)
+    1.0 - (1.0 - c) * (1.0 - c) * (1.0 - c)
+}
+
+fn State.new(seed: u64) -> State {
+    let st = State {
+        rng: Rng { s: seed | 1 },
+        tick: 0,
+        ink: [0; 4000],
+        ink_col: [0; 4000],
+        frame: [32; 4000],
+        col: [0; 4000],
+        soil: [32; 4000],
+        tips: [zero_tip(); 140],
+        n_tips: 0,
+        stalks: [zero_stalk(); 5],
+        spores: [zero_spore(); 70],
+        next_colony: 70,
+        next_stalk: 24,
+        pool: POOL_INIT,
+        bio_m: 0.0,
+        bio_mdot: 0.0,
+        bio_gate: 1.0,
+    }
+    st.build_soil()
+    st.spawn_colony((W / 2).to_f64() + st.rng.r(-14.0, 14.0), 0)
+    st
+}
+
+// v = m_dot / (rho * A) for a cylinder of radius r, expressed in rows per tick.
+fn row_speed(flux: f64, r: f64) -> f64 {
+    flux / (RHO_BIO * PI * r * r) * BIO_DT / ROW_M
+}
+
+fn conidium_mass() -> f64 {
+    RHO_BIO * (4.0 / 3.0) * PI * R_CONID * R_CONID * R_CONID
+}
+
+fn chain_per_tick() -> f64 {
+    M_CHAIN * BIO_DT / conidium_mass()
+}
+
+fn State.tick_biomass(mut st: State) {
+    let demand: f64 = 0.0
+    for i in 0..st.n_tips {
+        if st.tips[i].on { demand += M_TIP }
+    }
+    for si in 0..MAX_STALKS {
+        if st.stalks[si].on {
+            let s = st.stalks[si].state
+            if s == 0 { demand += M_STALK }
+            else if s == 1 { demand += M_VES }
+            else if s == 2 { demand += st.stalks[si].np.to_f64() * M_PH }
+            else if s == 3 { demand += st.stalks[si].np.to_f64() * M_CHAIN }
+        }
+    }
+    // substrate feeds the shared pool; when demand exceeds it, everything
+    // slows down together (the structures compete for the same biomass).
+    st.pool = std.f64.min(st.pool + POOL_REGEN * BIO_DT, POOL_MAX)
+    let need = demand * BIO_DT
+    let gate = if need > 0.0 { std.f64.clamp(st.pool / need, 0.05, 1.0) } else { 1.0 }
+    st.bio_gate = gate
+    st.bio_mdot = demand * gate
+    st.bio_m += demand * gate * BIO_DT
+    st.pool = std.f64.max(st.pool - demand * gate * BIO_DT, 0.0)
+}
+
+fn State.build_soil(mut st: State) {
+    for y in GROUND + 1..H {
+        for x in 0..W {
+            let i = y * W + x
+            let r = st.rng.f()
+            st.soil[i] = if r < 0.30 { at(".") }
+                else if r < 0.42 { at(",") }
+                else if r < 0.50 { at(":") }
+                else if r < 0.55 { at("`") }
+                else { 32 }
+        }
+    }
+    for x in 0..W {
+        if x % 3 == 0 { st.soil[GROUND * W + x] = at("_") }
+    }
+}
+
+fn State.put(mut st: State, x: i64, y: i64, ch: u8) {
+    st.put_c(x, y, ch, 0)
+}
+
+fn State.put_c(mut st: State, x: i64, y: i64, ch: u8, c: u8) {
+    if x < 0 || x >= W.to_i64() || y < 0 || y >= H.to_i64() { return }
+    let i = (y.to_u64() * W) + x.to_u64()
+    st.frame[i] = ch
+    st.col[i] = c
+}
+
+fn State.deposit(mut st: State, x: f64, y: f64, amt: u16, c: u8) {
+    let ix = iround(x)
+    let iy = iround(y)
+    if ix < 1 || ix >= (W - 1).to_i64() || iy < 1 || iy >= (H - 1).to_i64() { return }
+    let i = (iy.to_u64() * W) + ix.to_u64()
+    st.ink_col[i] = c
+    if st.ink[i] < amt { st.ink[i] = amt }
+}
+
+fn State.add_tip(mut st: State, x: f64, y: f64, ang: f64, life: u64, gen: u64, col: u8) {
+    if st.n_tips >= MAX_TIPS { return }
+    let i = st.n_tips
+    let b = 16 + st.rng.frac(18)
+    st.tips[i] = Tip { on: true, x, y, ang, life, gen, branch_in: b, col }
+    st.n_tips += 1
+}
+
+fn State.spawn_colony(mut st: State, cx: f64, inherited: u8) {
+    let n = 2 + st.rng.frac(2)
+    let col = if inherited < 16 { st.rng.color() } else { inherited }
+    for k in 0..n {
+        let off = (k.to_f64() - (n.to_f64() - 1.0) * 0.5) * 0.55
+        let a = PI * 0.5 + off + st.rng.r(-0.18, 0.18)
+        st.add_tip(cx, (GROUND - 1).to_f64(), a, 70 + st.rng.frac(45), 0, col)
+    }
+}
+
+fn State.compact_tips(mut st: State) {
+    let live = st.n_tips
+    let w: u64 = 0
+    for i in 0..live {
+        if st.tips[i].on {
+            if w != i { st.tips[w] = st.tips[i] }
+            w += 1
+        }
+    }
+    st.n_tips = w
+}
+
+fn State.tick_tips(mut st: State) {
+    let i: u64 = 0
+    while i < st.n_tips {
+        if st.tips[i].on {
+            let a = st.tips[i].ang
+            let step = row_speed(M_TIP, R_TIP) * st.bio_gate
+            let nx = st.tips[i].x + a.cos() * step
+            let ny = st.tips[i].y + a.sin() * step
+            let x = st.tips[i].x
+            // keep the mycelium inside the substrate band
+            if nx < 3.0 { st.tips[i].ang = 0.12; nx = 3.0 }
+            else if nx > (W - 3).to_f64() { st.tips[i].ang = PI - 0.12; nx = (W - 3).to_f64() }
+            if ny > (H - 2).to_f64() {
+                st.tips[i].ang = if x < (W / 2).to_f64() { -0.4 } else { PI + 0.4 }
+                ny = (H - 2).to_f64()
+            } else if ny < (GROUND - 8).to_f64() {
+                st.tips[i].ang = if x < (W / 2).to_f64() { 0.4 } else { PI - 0.4 }
+                ny = (GROUND - 8).to_f64()
+            }
+            ny = std.f64.clamp(ny, 1.0, (H - 2).to_f64())
+            nx = std.f64.clamp(nx, 2.0, (W - 2).to_f64())
+            st.tips[i].x = nx
+            st.tips[i].y = ny
+            st.tips[i].ang += st.rng.r(-0.10, 0.10)
+            if (st.tick + i) % 3 == 0 { st.deposit(nx, ny, 320, st.tips[i].col) }
+
+            st.tips[i].life -= 1
+            if st.tips[i].life == 0 { st.tips[i].on = false }
+
+            if st.tips[i].branch_in > 0 {
+                st.tips[i].branch_in -= 1
+            } else if st.tips[i].gen < 2 && st.n_tips < MAX_TIPS && st.tips[i].life > 12 {
+                let side: f64 = if st.rng.frac(2) == 0 { 1.0 } else { -1.0 }
+                let ba = st.tips[i].ang + side * st.rng.r(0.45, 0.85)
+                st.add_tip(nx, ny, ba, 45 + st.rng.frac(40), st.tips[i].gen + 1, st.tips[i].col)
+                st.tips[i].branch_in = 18 + st.rng.frac(20)
+            }
+        }
+        i += 1
+    }
+}
+
+fn State.stalk_sway(st: Stalk) -> f64 {
+    (st.age.to_f64() * 0.045 + st.phase).sin() * 1.3
+}
+
+fn State.try_spawn_stalk(mut st: State) {
+    let slot: i64 = st.free_stalk()
+    if slot < 0 { return }
+    let tries: u64 = 0
+    let found = false
+    let fx: f64 = 0.0
+    let found_col: u8 = 0
+    while tries < 28 && !found {
+        let cx = st.rng.r(20.0, (W - 20).to_f64())
+        let ix = iround(cx)
+        let gy = GROUND.to_i64()
+        let has = false
+        for dy in 0..3 {
+            let yy = gy - 1 + dy.to_i64()
+            if yy >= 0 {
+                let i = (yy.to_u64() * W) + ix.to_u64()
+                if st.ink[i] > 120 { has = true; found_col = st.ink_col[i] }
+            }
+        }
+        if has { found = true; fx = cx }
+        tries += 1
+    }
+    if !found {
+        st.next_stalk = st.tick + 12
+        return
+    }
+    let si = slot.to_u64()
+    let height = st.rng.r(13.0, 19.0)
+    let phase = st.rng.r(0.0, std.f64.TAU)
+    let col = if found_col < 16 { st.rng.color() } else { mutate_color(mut st.rng, found_col) }
+    st.stalks[si] = Stalk {
+        on: true, bx: fx, phase, height, grown: 0.0, age: 0, state: 0, t: 0,
+        r: 0.0, r_m: R_VES0, np: 0, hold: 0, col, ph: [zero_ph(); 11],
+    }
+}
+
+fn State.free_stalk(st: State) -> i64 {
+    for i in 0..MAX_STALKS {
+        if !st.stalks[i].on { return i.to_i64() }
+    }
+    -1
+}
+
+fn State.free_spore(st: State) -> i64 {
+    for i in 0..MAX_SPORES {
+        if !st.spores[i].on { return i.to_i64() }
+    }
+    -1
+}
+
+fn Stalk.center(st: Stalk) -> Pt {
+    let top_y = GROUND.to_f64() - st.grown
+    let sway = (st.age.to_f64() * 0.045 + st.phase).sin() * 1.3
+    Pt { x: st.bx + sway, y: top_y - st.r * 0.55 }
+}
+
+fn State.release_spore(mut st: State, si: u64, k: u64) -> bool {
+    let slot: i64 = st.free_spore()
+    if slot < 0 { return false }
+    let s = st.stalks[si]
+    let ph = s.ph[k]
+    let c = s.center()
+    let d0 = s.r * 0.82 + 1.25
+    let d = d0 + (ph.cur - 0.5) * 1.22
+    let p = radial(c.x, c.y, ph.ang, d)
+    let speed = st.rng.r(0.18, 0.42)
+    let wind = st.rng.r(-0.05, 0.05)
+    let vy0 = ph.ang.sin() * speed - 0.04
+    let si64 = slot.to_u64()
+    st.spores[si64] = Spore {
+        on: true, x: p.x, y: p.y,
+        vx: ph.ang.cos() * speed * 2.0 + wind, vy: vy0,
+        age: 0, landed: false, wait: 0, col: tint(s.ph[k].col, 1),
+    }
+    true
+}
+
+fn State.tick_stalks(mut st: State) {
+    for si in 0..MAX_STALKS {
+        if !st.stalks[si].on { continue }
+        st.stalks[si].age += 1
+        let state = st.stalks[si].state
+        if state == 0 {
+            st.stalks[si].grown += row_speed(M_STALK, R_STALK) * st.bio_gate
+            if st.stalks[si].grown >= st.stalks[si].height {
+                st.stalks[si].grown = st.stalks[si].height
+                st.stalks[si].state = 1
+                st.stalks[si].t = 0
+            }
+        } else if state == 1 {
+            st.stalks[si].t += 1
+            // sphere growth: d(r^3)/dt = 3 * m_dot / (4 * pi * rho)
+            let r3 = st.stalks[si].r_m * st.stalks[si].r_m * st.stalks[si].r_m
+            let add = 3.0 * M_VES * BIO_DT * st.bio_gate / (4.0 * PI * RHO_BIO)
+            st.stalks[si].r_m = std.f64.cbrt(r3 + add)
+            st.stalks[si].r = st.stalks[si].r_m / ROW_M
+            if st.stalks[si].t >= 20 {
+                st.stalks[si].state = 2
+                st.stalks[si].t = 0
+                let np = 6 + st.rng.frac(5)
+                st.stalks[si].np = np
+                for k in 0..np {
+                    let a = -PI + 0.28 + (PI - 0.56) * ((k.to_f64() + 0.5) / np.to_f64())
+                        + st.rng.r(-0.06, 0.06)
+                    let phcol = mutate_color(mut st.rng, st.stalks[si].col)
+                    st.stalks[si].ph[k] = Phialide {
+                        on: true, ang: a, len: 4 + st.rng.frac(4), cur: 0.0,
+                        delay: 8 + st.rng.frac(10), seed: st.rng.u64(), col: phcol, grow: 0.0,
+                    }
+                }
+            }
+        } else if state == 2 {
+            st.stalks[si].t += 1
+            let all = true
+            let inc = row_speed(M_PH, R_PH) * st.bio_gate
+            for k in 0..st.stalks[si].np {
+                st.stalks[si].ph[k].grow = std.f64.min(st.stalks[si].ph[k].grow + inc, 1.25)
+                if st.stalks[si].ph[k].grow < 1.25 { all = false }
+            }
+            if all {
+                st.stalks[si].state = 3
+                st.stalks[si].t = 0
+            }
+        } else if state == 3 {
+            st.stalks[si].t += 1
+            let all_full = true
+            for k in 0..st.stalks[si].np {
+                let delay = st.stalks[si].ph[k].delay
+                let cur = st.stalks[si].ph[k].cur
+                let len = st.stalks[si].ph[k].len.to_f64()
+                if st.stalks[si].t > delay && cur < len {
+                    st.stalks[si].ph[k].cur = std.f64.min(
+                        cur + chain_per_tick() * st.bio_gate, len)
+                }
+                if st.stalks[si].ph[k].cur < len { all_full = false }
+            }
+            if all_full {
+                st.stalks[si].hold += 1
+                if st.stalks[si].hold >= 70 {
+                    st.stalks[si].state = 4
+                    st.stalks[si].t = 0
+                }
+            }
+        } else if state == 4 {
+            st.stalks[si].t += 1
+            let any = false
+            for k in 0..st.stalks[si].np {
+                let cur = st.stalks[si].ph[k].cur
+                if cur > 0.0 {
+                    any = true
+                    if (st.stalks[si].t + k * 3) % 9 < 2 {
+                        if st.release_spore(si, k) {
+                            st.stalks[si].ph[k].cur = cur - 0.5
+                        }
+                    }
+                }
+            }
+            if !any {
+                st.stalks[si].state = 5
+                st.stalks[si].t = 0
+            }
+        } else if state == 5 {
+            st.stalks[si].t += 1
+            if st.stalks[si].t > 10 { st.stalks[si].on = false }
+        }
+    }
+}
+
+fn State.tick_spores(mut st: State) {
+    for i in 0..MAX_SPORES {
+        if !st.spores[i].on { continue }
+        if st.spores[i].landed {
+            if st.spores[i].wait > 0 {
+                st.spores[i].wait -= 1
+            } else {
+                if st.n_tips < 95 {
+                    let lx = st.spores[i].x
+                    let lc = mutate_color(mut st.rng, st.spores[i].col)
+                    // the spore hands its mass to the next generation's mycelium
+                    st.pool = std.f64.min(st.pool + conidium_mass(), POOL_MAX)
+                    st.spawn_colony(lx, lc)
+                }
+                st.spores[i].on = false
+            }
+            continue
+        }
+        let sp = st.spores[i]
+        let nvx = sp.vx * 0.99 + (st.tick.to_f64() * 0.021 + sp.age.to_f64() * 0.37).sin() * 0.012
+        let nvy = sp.vy + 0.0035
+        let nx = sp.x + nvx
+        let ny = sp.y + nvy
+        st.spores[i].vx = nvx
+        st.spores[i].vy = nvy
+        st.spores[i].age += 1
+        if nx < 1.0 || nx > (W - 1).to_f64() || ny < 1.0 || sp.age > 420 {
+            st.spores[i].on = false
+        } else if ny >= GROUND.to_f64() - 0.6 && nvy > 0.0 {
+            st.spores[i].x = nx
+            st.spores[i].y = (GROUND - 1).to_f64()
+            st.spores[i].vx = 0.0
+            st.spores[i].vy = 0.0
+            st.spores[i].landed = true
+            st.spores[i].wait = 3
+        } else {
+            st.spores[i].x = nx
+            st.spores[i].y = ny
+        }
+    }
+}
+
+fn State.tick(mut st: State) {
+    st.tick += 1
+    for i in 0..NCELL {
+        let v = st.ink[i]
+        if v > 0 { st.ink[i] = v - 1 }
+    }
+    st.tick_biomass()
+    st.tick_tips()
+
+    if st.tick >= st.next_colony {
+        if st.n_tips < 70 {
+            let cx = st.rng.r(12.0, (W - 12).to_f64())
+            st.spawn_colony(cx, 0)
+        }
+        st.next_colony = st.tick + 150 + st.rng.frac(90)
+    }
+
+    st.tick_stalks()
+    if st.tick >= st.next_stalk {
+        st.next_stalk = st.tick + 110 + st.rng.frac(90)
+        st.try_spawn_stalk()
+    }
+    st.tick_spores()
+
+    if st.n_tips > 96 { st.compact_tips() }
+}
+
+fn State.draw_line(mut st: State, a: Pt, b: Pt, c: u8) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let steps = std.f64.max(dx.abs(), dy.abs()) * 2.0
+    let n = std.f64.max(steps.ceil(), 1.0).to_u64()
+    let ch = if dx.abs() < 0.35 * dy.abs() {
+        if dy < 0.0 { at("|") } else { at("|") }
+    } else if dx * dy < 0.0 { at("/") } else { at("\\") }
+    for i in 0..n + 1 {
+        let t = i.to_f64() / n.to_f64()
+        st.put_c(iround(a.x + dx * t), iround(a.y + dy * t), ch, c)
+    }
+}
+
+fn State.draw_ball(mut st: State, cx: f64, cy: f64, rx: f64, ry: f64, c: u8) {
+    if rx < 0.3 || ry < 0.3 { return }
+    let x0 = iround(cx - rx)
+    let x1 = iround(cx + rx)
+    let y0 = iround(cy - ry)
+    let y1 = iround(cy + ry)
+    let yy = y0
+    while yy <= y1 {
+        let xx = x0
+        while xx <= x1 {
+            let dx = (xx.to_f64() - cx) / rx
+            let dy = (yy.to_f64() - cy) / ry
+            let d2 = dx * dx + dy * dy
+            if d2 <= 1.0 {
+                let nz = std.f64.max(1.0 - d2, 0.0).sqrt()
+                let lum = std.f64.clamp(0.42 + 0.58 * (-0.55 * dx - 0.75 * dy + 0.36 * nz), 0.0, 1.0)
+                st.put_c(xx, yy, shade_ch(lum), shade_color(c, lum))
+            }
+            xx += 1
+        }
+        yy += 1
+    }
+}
+
+fn State.draw_text(mut st: State, x: i64, y: i64, s: str) {
+    for i in 0..s.len() {
+        st.put(x + i.to_i64(), y, s.byte(i))
+    }
+}
+
+fn State.draw_stalk(mut st: State, si: u64) {
+    let s = st.stalks[si]
+    let top_y = GROUND.to_f64() - s.grown
+    let sway_top = (s.age.to_f64() * 0.045 + s.phase).sin() * 1.3
+    // Colour tracks the reproductive stage: dim while the stalk elongates,
+    // full hue at the vesicle, brighter once the chains are being built.
+    let sc = if s.state == 0 { tint(s.col, -1) }
+        else if s.state >= 3 { tint(s.col, 1) }
+        else { s.col }
+
+    // aerial stalk with a gentle growing sway
+    let yy = GROUND.to_i64()
+    let top_iy = iround(top_y)
+    while yy >= top_iy {
+        let frac = if s.height > 0.01 { ((GROUND.to_i64() - yy).to_f64()) / s.height } else { 0.0 }
+        let fx = s.bx + sway_top * std.f64.clamp(frac, 0.0, 1.0)
+        let ix = iround(fx)
+        st.put_c(ix, yy, at("|"), sc)
+        yy -= 1
+    }
+    st.put_c(iround(s.bx) - 1, GROUND.to_i64(), at("/"), tint(sc, -1))
+    st.put_c(iround(s.bx), GROUND.to_i64(), at("#"), sc)
+
+    if s.state >= 1 && s.r > 0.2 {
+        let c = s.center()
+        st.draw_ball(c.x, c.y, s.r * 2.05, s.r * 0.96, sc)
+    }
+
+    if s.state >= 2 {
+        let c = s.center()
+        for k in 0..s.np {
+            let ph = s.ph[k]
+            if !ph.on { continue }
+            let d0 = s.r * 0.82
+            let grow = if s.state == 2 { ph.grow / 1.25 } else { 1.0 }
+            let o = radial(c.x, c.y, ph.ang, d0 * 0.9)
+            let t1 = radial(c.x, c.y, ph.ang, d0 + 1.25 * grow)
+            st.draw_line(o, t1, tint(ph.col, -1))
+
+            if s.state < 3 { continue }
+            let cur = ph.cur
+            let n = cur.to_u64()
+            for j in 0..n {
+                let d = d0 + 1.25 + (j.to_f64() + 0.35) * 1.22
+                let p = radial(c.x, c.y, ph.ang, d)
+                // Newest conidium sits next to the phialide neck; the oldest is
+                // at the outer tip. A moving glint marks nuclei streaming out.
+                let g = if j == 0 && cur.fract() < 0.55 { at("o") }
+                    else if j + 1 == n { at("@") }
+                    else if j % 3 == 0 { at("0") }
+                    else { at("O") }
+                let cc = if j == 0 || j + 1 == n { tint(ph.col, 1) }
+                    else if j % 3 == 0 { tint(ph.col, -1) }
+                    else { ph.col }
+                if s.state == 3 {
+                    let pulse = (s.t / 5 + ph.seed % 7) % (n + 3)
+                    if pulse == j { g = at("*"); cc = tint(ph.col, 2) }
+                }
+                st.put_c(iround(p.x), iround(p.y), g, cc)
+            }
+        }
+    }
+}
+
+fn State.draw(mut st: State) {
+    for i in 0..NCELL {
+        st.frame[i] = st.soil[i]
+        st.col[i] = 0
+    }
+
+    for i in 0..NCELL {
+        let v = st.ink[i]
+        if v > 0 {
+            let ch = if v > 280 { at("=") }
+                else if v > 200 { at("-") }
+                else if v > 120 { at(":") }
+                else if v > 50 { at(".") }
+                else { at("`") }
+            st.frame[i] = ch
+            st.col[i] = st.ink_col[i]
+        }
+    }
+
+    for si in 0..MAX_STALKS {
+        if st.stalks[si].on { st.draw_stalk(si) }
+    }
+
+    for i in 0..MAX_SPORES {
+        if st.spores[i].on {
+            let sp = st.spores[i]
+            if sp.landed {
+                let swell = 1.0 + (sp.age % 20).to_f64() * 0.02
+                st.draw_ball(sp.x, sp.y, 2.2 * swell, 1.1 * swell, sp.col)
+            } else {
+                let g = if sp.age < 12 { at("o") } else if sp.age < 50 { at("O") } else { at("@") }
+                // Dry, aging conidia lose brightness; the colour they carry
+                // becomes the seed colour of the next generation.
+                let dc = if sp.age < 50 { sp.col } else { tint(sp.col, -1) }
+                st.put_c(iround(sp.x), iround(sp.y), g, dc)
+            }
+        }
+    }
+
+    let secs = st.tick / 10
+    let line = " ASPERGILLUS ORYZAE :: asexual conidial cycle :: t=${secs}s"
+    st.draw_text(0, 0, line)
+    let mdot_pg = (st.bio_mdot * 1000000000000000.0 + 0.5).to_u64()
+    let mass_ug = (st.bio_m * 1000000000.0 + 0.5).to_u64()
+    let pool_ng = (st.pool * 1000000000000.0 + 0.5).to_u64()
+    let line2 = " Biomass m_dot = rho*A*v = ${mdot_pg} pg/s  m = ${mass_ug} ug  pool = ${pool_ng} ng"
+    st.draw_text(0, 1, line2)
+}
+
+// Sonification: the same quantities that steer the simulation steer the sound.
+//   pool level     -> drone pitch and gain            (shared energy of the colony)
+//   bio_gate       -> tremolo and detune when starved (competition for biomass)
+//   colour         -> note of the stalk's pentatonic pitch (inherited + mutated)
+//   vesicle radius -> rising pitch as the sphere grows
+//   phialide/colour-> plucked notes while conidial chains are being built
+//   active tips    -> sparse high grains (hyphal elongation)
+//   airborne spores-> airy noise bed
+//   m_dot = rho*A*v is also what sets growth speed, so faster growth = denser events
+const SR: u64 = 44100
+const NSAMP: u64 = 4410
+const TAU: f64 = 6.283185307179586
+
+fn note_of_color(c: u8) -> f64 {
+    let v = if c < 16 { 0 } else { (c - 16).to_u64() }
+    let r = v / 36
+    let g = (v / 6) % 6
+    let b = v % 6
+    let idx = (r * 5 + g * 3 + b * 2) % 7
+    let scale: [f64; 7] = [130.81, 146.83, 164.81, 196.0, 220.0, 261.63, 293.66]
+    scale[idx]
+}
+
+fn add_tone(mut mix: [f64; 4410], start: u64, n: u64, f: f64, amp: f64, t0: f64) {
+    for k in 0..n {
+        let i = start + k
+        if i < NSAMP {
+            let t = t0 + i.to_f64() / 44100.0
+            let env = 1.0 - k.to_f64() / n.to_f64()
+            mix[i] += (TAU * f * t).sin() * amp * env * env
+        }
+    }
+}
+
+fn State.render_audio(st: State, mut out: std.bytes.Bytes) {
+    let mix: [f64; 4410] = [0.0; 4410]
+    let t0 = st.tick.to_f64() * 0.1
+    let dt = 1.0 / 44100.0
+    let pool_frac = std.f64.clamp(st.pool / POOL_MAX, 0.0, 1.0)
+    let gate = st.bio_gate
+    let air: u64 = {
+        let n: u64 = 0
+        for i in 0..MAX_SPORES {
+            if st.spores[i].on && !st.spores[i].landed { n += 1 }
+        }
+        n
+    }
+
+    // shared-pool drone
+    let f_drone = 55.0 + 44.0 * pool_frac
+    let a_drone = (0.05 + 0.06 * pool_frac) * (0.55 + 0.45 * gate)
+    for i in 0..NSAMP {
+        let t = t0 + i.to_f64() * dt
+        let trem = if gate < 0.999 {
+            1.0 - (1.0 - gate) * 0.5 * (1.0 + (TAU * 3.0 * t).sin())
+        } else { 1.0 }
+        let base = (TAU * f_drone * t).sin() * 0.75 + (TAU * f_drone * 1.5 * t).sin() * 0.25
+        let noise = (t * 1847.0).sin() * (t * 2953.0).sin() * 0.004 * air.to_f64()
+        mix[i] = base * a_drone * trem + noise * gate
+    }
+
+    // one voice per maturing conidiophore: inherited colour sets the note,
+    // the swelling vesicle bends it upward
+    for si in 0..MAX_STALKS {
+        let s = st.stalks[si]
+        if !s.on || s.state < 1 || s.state >= 5 { continue }
+        let note = note_of_color(s.col)
+        let stage = if s.state == 1 {
+            0.55 + 0.45 * std.f64.clamp(s.r / 3.1, 0.0, 1.0)
+        } else if s.state == 3 { 1.5 } else { 1.0 }
+        let amp = 0.035 * gate * (if s.state == 4 { 0.6 } else { 1.0 })
+        let f = note * stage
+        for i in 0..NSAMP {
+            let t = t0 + i.to_f64() * dt
+            let ph = TAU * f * t
+            let v = ph.sin() + 0.35 * (ph * 2.0).sin()
+                + (if s.state == 3 { 0.2 * (ph * 3.0).sin() } else { 0.0 })
+            mix[i] += v * amp
+        }
+    }
+
+    // hyphal tips: sparse high grains, more of them when more tips grow
+    for i in 0..st.n_tips {
+        if !st.tips[i].on { continue }
+        if (i * 29 + st.tick * 13) % 97 < 3 {
+            let off = (i * 631 + st.tick * 137) % 4200
+            let f = note_of_color(st.tips[i].col) * 4.0
+            add_tone(mut mix, off, 900, f, 0.018 * gate, t0)
+        }
+    }
+
+    // phialides building chains: plucked notes, one per active head per tick
+    for si in 0..MAX_STALKS {
+        let s = st.stalks[si]
+        if s.on && s.state == 3 && s.np > 0 {
+            let k = (st.tick + si * 3) % s.np
+            let ph = s.ph[k]
+            let off = 1500 + ((st.tick * 173 + si * 311) % 2400)
+            add_tone(mut mix, off, 1600, note_of_color(ph.col) * 2.0, 0.035 * gate, t0)
+        }
+    }
+
+    out.clear()
+    for i in 0..NSAMP {
+        let v = std.f64.clamp(mix[i], -0.95, 0.95)
+        let s = (v * 32767.0).to_i64()
+        let w = if s < 0 { s + 65536 } else { s }.to_u64()
+        out.push_byte((w % 256).to_u8())
+        out.push_byte((w / 256).to_u8())
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let limit: u64 = 0
+    let fast: bool = false
+    let mute: bool = false
+    let ai: u64 = 0
+    while ai < args.len() {
+        let a = args.get(ai) ?? ""
+        if a == "--frames" && ai + 1 < args.len() {
+            ai += 1
+            limit = std.num.parse_u64(args.get(ai) ?? "") ?? 0
+        } else if a == "--fast" {
+            fast = true
+        } else if a == "--mute" {
+            mute = true
+        }
+        ai += 1
+    }
+    let sound = !mute && !fast
+
+    // raw PCM stream to PulseAudio through paplay
+    let cmd = std.sys.command("paplay")
+    let av = std.Vec.new<str>()
+    av.push("--raw")
+    av.push("--rate=44100")
+    av.push("--format=s16le")
+    av.push("--channels=1")
+    av.push("--latency-msec=100")
+    cmd.args = av
+    let audio = std.sys.spawn_stdin(cmd)?
+    defer audio.abort()
+    let pcm = std.bytes.Bytes.with_capacity(9000)
+
+    let seed = std.sys.Clock.now()
+    let st = State.new(seed)
+    let out = std.bytes.Bytes.with_capacity(20000)
+
+    out.push_byte(27)
+    out.push_str("[?25l")
+    std.sys.Stdio.write_out(out)?
+
+    let rendered: u64 = 0
+    loop {
+        st.tick()
+        st.draw()
+
+        out.clear()
+        out.push_byte(27)
+        out.push_str("[H")
+        let cur_col: u8 = 0
+        for y in 0..H {
+            for x in 0..W {
+                let idx = y * W + x
+                let c = st.col[idx]
+                if c != cur_col {
+                    if c == 0 {
+                        out.push_str("\x1b[39m")
+                    } else {
+                        out.push_str("\x1b[38;5;")
+                        out.push_u64(c.to_u64())
+                        out.push_byte(109)
+                    }
+                    cur_col = c
+                }
+                out.push_byte(st.frame[idx])
+            }
+            if y + 1 < H { out.push_byte(10) }
+        }
+        out.push_str("\x1b[0m")
+        std.sys.Stdio.write_out(out)?
+        if sound {
+            st.render_audio(mut pcm)
+            audio.write_all(pcm)?
+        }
+        if !fast { std.sys.Clock.sleep(std.time.Duration { ns: TICK_NS }) }
+
+        rendered += 1
+        if limit > 0 && rendered >= limit { break }
+    }
+
+    out.clear()
+    out.push_byte(27)
+    out.push_str("[?25h")
+    out.push_byte(10)
+    std.sys.Stdio.write_out(out)?
+    0
+}
