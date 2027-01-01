@@ -103,6 +103,7 @@ const zeroStalk = () => ({
   r: 0, r_m: 0, np: 0, hold: 0, col: 0, ph: Array.from({ length: 11 }, zeroPh),
 });
 const zeroSpore = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, age: 0, landed: false, wait: 0, col: 0 });
+const zeroDebris = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, col: 0, ch: 46, life: 0, rest: false });
 
 export class Sim {
   constructor(seed, width = 100, height = 40) {
@@ -124,6 +125,10 @@ export class Sim {
     this.n_tips = 0;
     this.stalks = Array.from({ length: MAX_STALKS }, zeroStalk);
     this.spores = Array.from({ length: this.maxSpores }, zeroSpore);
+    this.maxDebris = Math.max(600, Math.floor(area / 12));
+    this.debris = Array.from({ length: this.maxDebris }, zeroDebris);
+    this.debrisHead = 0;
+    this.impactId = 0;
     this.next_colony = 70;
     this.next_stalk = 24;
     this.pool = POOL_INIT;
@@ -191,6 +196,13 @@ export class Sim {
     this.frame[i] = ch;
     this.col[i] = c;
   }
+  spawnDebris(x, y, vx, vy, col, ch, life) {
+    const d = this.debris[this.debrisHead];
+    this.debrisHead = (this.debrisHead + 1) % this.maxDebris;
+    d.on = true; d.x = x; d.y = y; d.vx = vx; d.vy = vy;
+    d.col = col; d.ch = ch; d.life = life; d.rest = false;
+  }
+
   deposit(x, y, amt, c) {
     const ix = iround(x);
     const iy = iround(y);
@@ -517,8 +529,39 @@ export class Sim {
       this.trySpawnStalk();
     }
     this.tickSpores();
+    this.tickDebris();
 
     if (this.n_tips > Math.floor(this.maxTips * 0.7)) this.compactTips();
+  }
+
+  tickDebris() {
+    const floor = this.GROUND - 0.5;
+    for (let i = 0; i < this.maxDebris; i++) {
+      const d = this.debris[i];
+      if (!d.on) continue;
+      d.life -= 1;
+      if (d.life <= 0) {
+        if (d.rest && d.col > 0) this.deposit(d.x, d.y, 18, d.col);
+        d.on = false;
+        continue;
+      }
+      if (d.rest) continue;
+      d.vx *= 0.96;
+      d.vy = d.vy * 0.93 + 0.14;
+      d.x += d.vx;
+      d.y += d.vy;
+      if (d.x < 1) { d.x = 1; d.vx = Math.abs(d.vx) * 0.4; }
+      else if (d.x > this.W - 2) { d.x = this.W - 2; d.vx = -Math.abs(d.vx) * 0.4; }
+      if (d.y >= floor) {
+        d.y = floor;
+        if (Math.abs(d.vy) > 0.25) {
+          d.vy = -Math.abs(d.vy) * 0.35;
+          d.vx *= 0.75;
+        } else {
+          d.vy = 0; d.vx *= 0.6; d.rest = true;
+        }
+      }
+    }
   }
 
   // ------------------------- drawing -------------------------
@@ -617,9 +660,10 @@ export class Sim {
     const W = this.W;
     const H = this.H;
     const phase = this.tick_n * 0.7;
-    const baseR = Math.max(5.5, Math.min(this.W, this.H) * 0.14);
-    const pad = Math.ceil(baseR + 12);
+    const baseR = Math.max(5.5, Math.min(this.W, this.H) * 0.11);
+    const pad = Math.ceil(baseR + 15);
     let erased = 0;
+    this.impactId++;
 
     const x0 = Math.max(0, Math.floor(gx - pad));
     const x1 = Math.min(W - 1, Math.ceil(gx + pad));
@@ -631,13 +675,38 @@ export class Sim {
         const dy = y - gy;
         const r = Math.sqrt(dx * dx + dy * dy);
         const th = Math.atan2(dy, dx);
-        const lobe = 1.6 * Math.sin(th * 3 + phase) + 0.9 * Math.sin(th * 5 - phase * 1.7);
-        if (r < baseR + lobe) {
+        // Ragged tear: incommensurate harmonics + cell-level jitter break the circle.
+        const lobe = 2.4 * Math.sin(th * 3 + phase)
+          + 1.6 * Math.sin(th * 5 - phase * 1.7)
+          + 1.1 * Math.sin(th * 9 + phase * 0.8)
+          + 0.7 * Math.sin(th * 15 - phase * 2.3);
+        const edge = baseR + lobe + this.rngR(-1.4, 1.4);
+        if (r < edge + 3) {
           const i = y * W + x;
-          if (this.ink[i] > 0) {
-            this.ink[i] = 0;
-            this.ink_col[i] = 0;
-            erased++;
+          const mass = this.ink[i];
+          if (mass > 0) {
+            // Feather the rim: thin strands tear further out, dense clumps resist.
+            const toughness = Math.min(mass, 320) / 320;
+            const frac = clamp((edge + 3 - r) / 4.5 * (1.25 - 0.45 * toughness), 0, 1);
+            const removed = Math.round(mass * frac);
+            if (removed > 0) {
+              // Eject the biomass as flying fragments instead of deleting it.
+              const d = r + 0.01;
+              const push = (1 - r / (baseR + 2.5)) * 1.9 + 0.35;
+              const speed = push * (0.8 + toughness * 0.6);
+              const ch = removed > 200 ? at('*') : removed > 80 ? at('+') : at('o');
+              if (this.rngF() < 0.5 * frac) {
+                this.spawnDebris(
+                  x + this.rngR(-0.3, 0.3), y + this.rngR(-0.3, 0.3),
+                  (dx / d) * speed * 1.4 + this.rngR(-0.25, 0.25),
+                  (dy / d) * speed - 0.5 - this.rngF() * 0.5,
+                  tint(this.ink_col[i], 1), ch, 40 + this.rngFrac(30)
+                );
+              }
+              this.ink[i] = mass - removed;
+              if (removed === mass) this.ink_col[i] = 0;
+              erased += removed;
+            }
           }
         }
       }
@@ -738,6 +807,11 @@ export class Sim {
         const dc = sp.age < 50 ? sp.col : tint(sp.col, -1);
         this.putC(iround(sp.x), iround(sp.y), g, dc);
       }
+    }
+    for (let i = 0; i < this.maxDebris; i++) {
+      const d = this.debris[i];
+      if (!d.on) continue;
+      this.putC(iround(d.x), iround(d.y), d.ch, d.life < 12 ? tint(d.col, -2) : d.col);
     }
   }
 }

@@ -1,5 +1,5 @@
-import { Sim, cubeHex } from './sim.js?v=3';
-import { AudioEngine } from './audio.js?v=3';
+import { Sim, cubeHex } from './sim.js?v=4';
+import { AudioEngine } from './audio.js?v=4';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });

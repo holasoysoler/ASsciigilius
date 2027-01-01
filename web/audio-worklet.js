@@ -31,6 +31,7 @@ class AspSynth extends AudioWorkletProcessor {
     this.phDrone = 0;
     this.phFifth = 0;
     this.phV = new Float64Array(5);
+    this.impactId = 0;
     this.port.onmessage = (e) => {
       const prev = this.st && this.st.tick;
       this.st = e.data;
@@ -43,6 +44,10 @@ class AspSynth extends AudioWorkletProcessor {
     const st = this.st;
     if (!st) return;
     const gate = st.gate;
+    if (st.impactId && st.impactId !== this.impactId) {
+      this.impactId = st.impactId;
+      this.events.push({ start: this.t + 0.002, dur: 2600 / SR, f: 72, amp: 0.085, noise: true });
+    }
     for (let i = 0; i < st.tips.length; i++) {
       const idx = st.tips[i][0];
       const col = st.tips[i][1];
@@ -120,7 +125,10 @@ class AspSynth extends AudioWorkletProcessor {
         for (let i = s0; i < s1; i++) {
           const tt = blockStart + i * dt - ev.start;
           const env = 1 - tt / ev.dur;
-          let v = out[i] + sin(TAU * ev.f * tt) * ev.amp * env * env;
+          const wave = ev.noise
+            ? sin(TAU * ev.f * tt) * 0.5 + sin(TAU * ev.f * 2.7 * tt) * 0.3 + sin(TAU * ev.f * 5.3 * tt) * 0.2
+            : sin(TAU * ev.f * tt);
+          let v = out[i] + wave * ev.amp * env * env;
           out[i] = v > 0.95 ? 0.95 : v < -0.95 ? -0.95 : v;
         }
         if (ev.start + ev.dur >= this.t) remaining.push(ev);
