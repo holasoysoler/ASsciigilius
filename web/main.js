@@ -1,4 +1,4 @@
-import { Sim, H, cubeHex } from './sim.js';
+import { Sim, cubeHex } from './sim.js';
 import { AudioEngine } from './audio.js';
 
 const screen = document.getElementById('screen');
@@ -26,7 +26,7 @@ const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, 
 function render() {
   const { frame, col } = sim;
   const rows = [];
-  for (let y = 0; y < H; y++) {
+  for (let y = 0; y < sim.H; y++) {
     let out = '';
     let cur = -1;
     let chunk = '';
@@ -52,12 +52,13 @@ function render() {
 }
 
 function fit() {
-  // rows stay at 40; columns expand to fill the full viewport width
-  const fs = Math.max(6, Math.min(11, Math.floor((window.innerHeight - 24) / H)));
+  // both axes follow the viewport: the grid fills the whole screen
+  const fs = Math.max(6, Math.min(11, Math.floor(window.innerHeight / 70)));
   screen.style.setProperty('--fs', fs + 'px');
   const cols = Math.max(100, Math.floor(window.innerWidth / (fs * 0.601)));
-  if (!sim || sim.W !== cols) {
-    sim = new Sim(seed, cols);
+  const rows = Math.max(40, Math.floor(window.innerHeight / fs));
+  if (!sim || sim.W !== cols || sim.H !== rows) {
+    sim = new Sim(seed, cols, rows);
     window.__asp.sim = sim;
   }
   return cols;

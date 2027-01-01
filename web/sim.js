@@ -105,12 +105,15 @@ const zeroStalk = () => ({
 const zeroSpore = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, age: 0, landed: false, wait: 0, col: 0 });
 
 export class Sim {
-  constructor(seed, width = 100) {
+  constructor(seed, width = 100, height = 40) {
     this.s = (seed & 0xffffffffffffffffn) | 1n;
     this.W = Math.max(60, Math.floor(width));
-    this.ncell = this.W * H;
-    this.maxTips = Math.max(MAX_TIPS, Math.floor(this.W * 1.2));
-    this.maxSpores = Math.max(MAX_SPORES, Math.floor(this.W * 0.6));
+    this.H = Math.max(40, Math.floor(height));
+    this.GROUND = this.H - 6;
+    this.ncell = this.W * this.H;
+    const area = this.W * this.H;
+    this.maxTips = Math.max(MAX_TIPS, Math.floor(area / 55));
+    this.maxSpores = Math.max(MAX_SPORES, Math.floor(area / 150));
     this.tick_n = 0;
     this.ink = new Uint16Array(this.ncell);
     this.ink_col = new Uint8Array(this.ncell);
@@ -169,21 +172,21 @@ export class Sim {
   }
 
   buildSoil() {
-    for (let y = GROUND + 1; y < H; y++) {
+    for (let y = this.GROUND + 1; y < this.H; y++) {
       for (let x = 0; x < this.W; x++) {
         const i = y * this.W + x;
         const r = this.rngF();
         this.soil[i] = r < 0.30 ? at('.') : r < 0.42 ? at(',') : r < 0.50 ? at(':') : r < 0.55 ? at('`') : 32;
       }
     }
-    for (let x = 0; x < this.W; x++) if (x % 3 === 0) this.soil[GROUND * this.W + x] = at('_');
+    for (let x = 0; x < this.W; x++) if (x % 3 === 0) this.soil[this.GROUND * this.W + x] = at('_');
   }
 
   put(x, y, ch) {
     this.putC(x, y, ch, 0);
   }
   putC(x, y, ch, c) {
-    if (x < 0 || x >= this.W || y < 0 || y >= H) return;
+    if (x < 0 || x >= this.W || y < 0 || y >= this.H) return;
     const i = y * this.W + x;
     this.frame[i] = ch;
     this.col[i] = c;
@@ -191,7 +194,7 @@ export class Sim {
   deposit(x, y, amt, c) {
     const ix = iround(x);
     const iy = iround(y);
-    if (ix < 1 || ix >= this.W - 1 || iy < 1 || iy >= H - 1) return;
+    if (ix < 1 || ix >= this.W - 1 || iy < 1 || iy >= this.H - 1) return;
     const i = iy * this.W + ix;
     this.ink_col[i] = c;
     if (this.ink[i] < amt) this.ink[i] = amt;
@@ -203,14 +206,15 @@ export class Sim {
     this.tips[i] = { on: true, x, y, ang, life, gen, branch_in: b, col };
     this.n_tips++;
   }
-  spawnColony(cx, inherited, cy = GROUND - 1) {
+  spawnColony(cx, inherited, cy = null) {
     const n = 2 + this.rngFrac(2);
     const col = inherited < 16 ? this.rngColor() : inherited;
     const base = this.rngR(0, TAU);
+    const y0 = cy === null ? this.GROUND - 1 : cy;
     for (let k = 0; k < n; k++) {
       const off = (k - (n - 1) * 0.5) * 0.55;
       const a = base + off + this.rngR(-0.18, 0.18);
-      this.addTip(cx, cy, a, 70 + this.rngFrac(45), 0, col);
+      this.addTip(cx, y0, a, 70 + this.rngFrac(45), 0, col);
     }
   }
   compactTips() {
@@ -258,7 +262,7 @@ export class Sim {
         if (nx < 1.5) { nx = 1.5; t.ang = PI - t.ang; }
         else if (nx > this.W - 2.5) { nx = this.W - 2.5; t.ang = PI - t.ang; }
         if (ny < 1.5) { ny = 1.5; t.ang = -t.ang; }
-        else if (ny > H - 2.5) { ny = H - 2.5; t.ang = -t.ang; }
+        else if (ny > this.H - 2.5) { ny = this.H - 2.5; t.ang = -t.ang; }
         t.x = nx;
         t.y = ny;
         t.ang += this.rngR(-0.10, 0.10);
@@ -299,7 +303,7 @@ export class Sim {
     while (tries < 28 && !found) {
       const cx = this.rngR(20, this.W - 20);
       const ix = iround(cx);
-      const gy = GROUND;
+      const gy = this.GROUND;
       let has = false;
       for (let dy = 0; dy < 3; dy++) {
         const yy = gy - 1 + dy;
@@ -325,7 +329,7 @@ export class Sim {
   }
 
   center(st) {
-    const topY = GROUND - st.grown;
+    const topY = this.GROUND - st.grown;
     const sway = Math.sin(st.age * 0.045 + st.phase) * 1.3;
     return { x: st.bx + sway, y: topY - st.r * 0.55 };
   }
@@ -462,9 +466,9 @@ export class Sim {
       sp.age += 1;
         if (nx < 1 || nx > this.W - 1 || ny < 1 || sp.age > 420) {
           sp.on = false;
-        } else if (ny >= GROUND - 0.6 && nvy > 0) {
+        } else if (ny >= this.GROUND - 0.6 && nvy > 0) {
           sp.x = nx;
-          sp.y = GROUND - 1;
+          sp.y = this.GROUND - 1;
           sp.vx = 0;
           sp.vy = 0;
           sp.landed = true;
@@ -473,7 +477,7 @@ export class Sim {
           sp.x = nx;
           sp.y = ny;
           // a dry spore that settles on existing mycelium germinates right there
-          const ci = Math.max(1, Math.min(H - 2, Math.round(ny))) * this.W
+          const ci = Math.max(1, Math.min(this.H - 2, Math.round(ny))) * this.W
             + Math.max(1, Math.min(this.W - 2, Math.round(nx)));
           if (sp.age > 50 && this.ink[ci] > 50) {
             sp.vx = 0;
@@ -548,18 +552,18 @@ export class Sim {
 
   drawStalk(si) {
     const s = this.stalks[si];
-    const topY = GROUND - s.grown;
+    const topY = this.GROUND - s.grown;
     const swayTop = Math.sin(s.age * 0.045 + s.phase) * 1.3;
     const sc = s.state === 0 ? tint(s.col, -1) : s.state >= 3 ? tint(s.col, 1) : s.col;
 
     const topIy = iround(topY);
-    for (let yy = GROUND; yy >= topIy; yy--) {
-      const frac = s.height > 0.01 ? (GROUND - yy) / s.height : 0;
+    for (let yy = this.GROUND; yy >= topIy; yy--) {
+      const frac = s.height > 0.01 ? (this.GROUND - yy) / s.height : 0;
       const fx = s.bx + swayTop * clamp(frac, 0, 1);
       this.putC(iround(fx), yy, at('|'), sc);
     }
-    this.putC(iround(s.bx) - 1, GROUND, at('/'), tint(sc, -1));
-    this.putC(iround(s.bx), GROUND, at('#'), sc);
+    this.putC(iround(s.bx) - 1, this.GROUND, at('/'), tint(sc, -1));
+    this.putC(iround(s.bx), this.GROUND, at('#'), sc);
 
     if (s.state >= 1 && s.r > 0.2) {
       const c = this.center(s);
