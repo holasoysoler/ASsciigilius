@@ -543,7 +543,34 @@ export class Sim {
   tick() {
     this.tick_n += 1;
     if (this.tick_n % this.cfg.decay === 0) {
-      for (let i = 0; i < this.ncell; i++) if (this.ink[i] > 0) this.ink[i] -= 1;
+      let inkCount = 0, maxR2 = 0, top = this.H;
+      const cx = this.W * 0.5, cy = this.H * 0.5;
+      for (let i = 0; i < this.ncell; i++) {
+        if (this.ink[i] > 0) {
+          this.ink[i] -= 1;
+          inkCount++;
+          const x = i % this.W, y = (i / this.W) | 0;
+          const dx = (x - cx) * 0.6, dy = y - cy;
+          const r2 = dx * dx + dy * dy;
+          if (r2 > maxR2) maxR2 = r2;
+          if (y < top) top = y;
+        }
+      }
+      let live = 0, gen = 0, drift = 0;
+      for (let i = 0; i < this.n_tips; i++) {
+        const t = this.tips[i];
+        if (t.on) { live++; gen += t.gen; drift += Math.cos(t.ang); }
+      }
+      // Physical descriptors shared with the generative synth: the same
+      // ink field and tip agents drive both the image and the sound.
+      this.stats = {
+        ink: inkCount / this.ncell,
+        spread: Math.sqrt(maxR2) / this.H,
+        front: 1 - top / this.H,
+        tips: live / this.maxTips,
+        gen: gen / Math.max(1, live),
+        drift: drift / Math.max(1, live),
+      };
     }
     this.tickBiomass();
     this.tickTips();

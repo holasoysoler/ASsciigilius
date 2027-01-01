@@ -44,25 +44,51 @@ class AspSynth extends AudioWorkletProcessor {
     const st = this.st;
     if (!st) return;
     const gate = st.gate;
+    const p = st.pattern | 0;
+    const s = st.stats || {};
     if (st.impactId && st.impactId !== this.impactId) {
       this.impactId = st.impactId;
-      this.events.push({ start: this.t + 0.002, dur: 2600 / SR, f: 72, amp: 0.085, noise: true });
+      const impact = [
+        { f: 72, amp: 0.085, dur: 2600 },    // micelio: tierra húmeda
+        { f: 920, amp: 0.055, dur: 1800 },   // escarcha: cristal
+        { f: 55, amp: 0.10, dur: 3200 },     // coral: golpe sordo
+        { f: 240, amp: 0.06, dur: 1200 },    // anillos: piedra seca
+        { f: 95, amp: 0.09, dur: 2200 },     // biofilm: chasquido húmedo
+      ][p];
+      this.events.push({ start: this.t + 0.002, dur: impact.dur / SR, f: impact.f, amp: impact.amp, noise: true });
+    }
+    if (p === 3 && st.tick % 16 === 0) {
+      // One bell per deposition band: the same 16-tick pulse that draws the rings.
+      const col = st.tips.length ? st.tips[0][1] : 0;
+      this.events.push({ start: this.t + 0.01, dur: 3200 / SR, f: noteOfColor(col) * 2, amp: 0.045 * gate });
     }
     for (let i = 0; i < st.tips.length; i++) {
       const idx = st.tips[i][0];
       const col = st.tips[i][1];
-      if ((idx * 29 + st.tick * 13) % 97 < 3) {
+      const note = noteOfColor(col);
+      if (p === 0 && (idx * 29 + st.tick * 13) % 97 < 3) {
         const off = (idx * 631 + st.tick * 137) % 4200;
-        this.events.push({ start: this.t + off / SR, dur: 900 / SR, f: noteOfColor(col) * 4, amp: 0.018 * gate });
+        this.events.push({ start: this.t + off / SR, dur: 900 / SR, f: note * 4, amp: 0.018 * gate });
+      } else if (p === 1 && (idx * 29 + st.tick * 13) % 113 < 2) {
+        const off = (idx * 631 + st.tick * 137) % 4200;
+        this.events.push({ start: this.t + off / SR, dur: 2400 / SR, f: note * 8, amp: 0.014 * gate });
+      } else if (p === 2 && (idx * 29 + st.tick * 13) % 101 < 2) {
+        const off = (idx * 421 + st.tick * 97) % 4200;
+        this.events.push({ start: this.t + off / SR, dur: 1800 / SR, f: note * 2, amp: 0.020 * gate });
+      } else if (p === 4 && (idx * 29 + st.tick * 13) % 53 < 3) {
+        const off = (idx * 211 + st.tick * 73) % 4200;
+        this.events.push({ start: this.t + off / SR, dur: 500 / SR, f: note, amp: 0.012 * gate });
       }
     }
-    for (let si = 0; si < 5; si++) {
-      const s = st.stalks[si];
-      if (s.on && s.state === 3 && s.np > 0) {
-        const k = (st.tick + si * 3) % s.np;
-        const col = s.ph[k];
-        const off = 1500 + ((st.tick * 173 + si * 311) % 2400);
-        this.events.push({ start: this.t + off / SR, dur: 1600 / SR, f: noteOfColor(col) * 2, amp: 0.035 * gate });
+    if (p === 0) {
+      for (let si = 0; si < 5; si++) {
+        const s2 = st.stalks[si];
+        if (s2.on && s2.state === 3 && s2.np > 0) {
+          const k = (st.tick + si * 3) % s2.np;
+          const col = s2.ph[k];
+          const off = 1500 + ((st.tick * 173 + si * 311) % 2400);
+          this.events.push({ start: this.t + off / SR, dur: 1600 / SR, f: noteOfColor(col) * 2, amp: 0.035 * gate });
+        }
       }
     }
   }
@@ -74,9 +100,16 @@ class AspSynth extends AudioWorkletProcessor {
     if (!st) { out.fill(0); return true; }
 
     const gate = st.gate;
+    const p = st.pattern | 0;
+    const s = st.stats || {};
     const dt = 1 / SR;
-    const fDrone = 55 + 44 * st.poolFrac;
+    const fDrone = p === 1 ? 110 + 70 * (s.spread || 0)
+      : p === 2 ? 48 + 28 * (s.front || 0)
+      : p === 3 ? 62 + 35 * (((st.tick >> 4) % 7) / 7)
+      : p === 4 ? 42 + 20 * (s.tips || 0)
+      : 55 + 44 * st.poolFrac;
     const aDrone = (0.05 + 0.06 * st.poolFrac) * (0.55 + 0.45 * gate);
+    const noiseAmt = p === 4 ? (s.ink || 0) * 25 : st.air;
     const fV = [0, 0, 0, 0, 0];
     const aV = [0, 0, 0, 0, 0];
     for (let si = 0; si < 5; si++) {
@@ -99,7 +132,19 @@ class AspSynth extends AudioWorkletProcessor {
       this.phFifth += TAU * fDrone * 1.5 * dt;
       if (this.phDrone > TAU * 1024) this.phDrone -= TAU * 1024;
       if (this.phFifth > TAU * 1024) this.phFifth -= TAU * 1024;
-      v += sin(t * 1847) * sin(t * 2953) * 0.004 * st.air * gate;
+      v += sin(t * 1847) * sin(t * 2953) * 0.004 * noiseAmt * gate;
+      if (p === 1) {
+        // Brittle inharmonic shimmer follows the crystal spread.
+        const sh = 0.008 + 0.010 * (s.spread || 0);
+        v += (sin(TAU * fDrone * 8 * t) + 0.6 * sin(TAU * fDrone * 8.03 * t)) * sh * gate;
+      } else if (p === 2) {
+        // Slow warm swell as the coral fans rise.
+        v += sin(TAU * fDrone * 1.5 * t) * 0.022 * (0.5 + 0.5 * sin(TAU * 0.13 * t)) * gate;
+      } else if (p === 3) {
+        // Banded pulse synced to the 16-tick mineral deposition.
+        const band = (st.tick % 16) < 4 ? 1 : 0.35;
+        v += sin(TAU * fDrone * 3 * t) * 0.028 * band * gate;
+      }
       for (let si = 0; si < 5; si++) {
         if (aV[si] > 0) {
           const ph = this.phV[si];
