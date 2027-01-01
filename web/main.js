@@ -1,5 +1,5 @@
-import { Sim, cubeHex } from './sim.js?v=4';
-import { AudioEngine } from './audio.js?v=4';
+import { Sim, cubeHex } from './sim.js?v=5';
+import { AudioEngine } from './audio.js?v=5';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -24,7 +24,6 @@ if (seedParam && /^\d+$/.test(seedParam)) {
 let sim = null;
 const audio = new AudioEngine();
 const perf = { renderMs: 0, tickMs: 0, drawMs: 0, frames: 0, lastErased: 0 };
-const impacts = [];
 window.__asp = { sim, audio, perf };
 
 const hexCache = new Array(256).fill(null);
@@ -61,17 +60,6 @@ function render() {
       ctx.fillStyle = colorOf(c);
       ctx.fillText(run, x0 * charW, y * fs);
     }
-  }
-  const now = performance.now();
-  for (let i = impacts.length - 1; i >= 0; i--) {
-    const im = impacts[i];
-    const age = (now - im.t0) / 450;
-    if (age >= 1) { impacts.splice(i, 1); continue; }
-    ctx.beginPath();
-    ctx.arc(im.gx * charW, im.gy * fs, 8 + 34 * age, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(255, 220, 120, ${(1 - age) * 0.65})`;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
   }
   perf.renderMs = perf.renderMs * 0.8 + (performance.now() - t0) * 0.2;
 }
@@ -148,7 +136,6 @@ document.getElementById('stage').addEventListener('pointerdown', (e) => {
   const gy = ((e.clientY - rect.top) / rect.height) * sim.H;
   if (gx < 0 || gy < 0 || gx > sim.W || gy > sim.H) return;
   const erased = sim.impact(gx, gy);
-  impacts.push({ gx, gy, t0: performance.now() });
   sim.draw();
   render();
   perf.lastErased = erased;
