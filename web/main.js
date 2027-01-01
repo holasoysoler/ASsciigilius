@@ -1,16 +1,19 @@
-import { Sim, cubeHex } from './sim.js?v=5';
-import { AudioEngine } from './audio.js?v=5';
+import { Sim, cubeHex, PATTERNS } from './sim.js?v=6';
+import { AudioEngine } from './audio.js?v=6';
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
 const soundBtn = document.getElementById('soundBtn');
 const soundIcon = document.getElementById('soundIcon');
+const patternBtn = document.getElementById('patternBtn');
+const patternIcon = document.getElementById('patternIcon');
 
 const FONT_FAMILY = '"DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
 const BG = '#07090b';
 const INK = '#8a8f7c';
 
 const params = new URLSearchParams(location.search);
+let patternIndex = Math.max(0, Math.min(PATTERNS.length - 1, parseInt(params.get('pattern') || '0', 10) || 0));
 let seed;
 const seedParam = params.get('seed');
 if (seedParam && /^\d+$/.test(seedParam)) {
@@ -24,7 +27,7 @@ if (seedParam && /^\d+$/.test(seedParam)) {
 let sim = null;
 const audio = new AudioEngine();
 const perf = { renderMs: 0, tickMs: 0, drawMs: 0, frames: 0, lastErased: 0 };
-window.__asp = { sim, audio, perf };
+window.__asp = { sim, audio, perf, get pattern() { return PATTERNS[patternIndex].name; } };
 
 const hexCache = new Array(256).fill(null);
 function colorOf(c) {
@@ -64,7 +67,7 @@ function render() {
   perf.renderMs = perf.renderMs * 0.8 + (performance.now() - t0) * 0.2;
 }
 
-function fit() {
+function fit(force = false) {
   // both axes follow the viewport: the grid fills the whole screen
   fs = Math.max(6, Math.min(11, Math.floor(window.innerHeight / 70)));
   ctx.font = `${fs}px ${FONT_FAMILY}`;
@@ -83,8 +86,8 @@ function fit() {
   ctx.font = `${fs}px ${FONT_FAMILY}`;
   ctx.textBaseline = 'top';
 
-  if (!sim || sim.W !== cols || sim.H !== rows) {
-    sim = new Sim(seed, cols, rows);
+  if (force || !sim || sim.W !== cols || sim.H !== rows) {
+    sim = new Sim(seed, cols, rows, patternIndex);
     window.__asp.sim = sim;
   }
   return cols;
@@ -118,6 +121,21 @@ function step() {
   perf.frames++;
   if (audioOn && audio.active) audio.scheduleTick(sim);
 }
+
+function renderPatternIcon() {
+  const p = PATTERNS[patternIndex];
+  patternIcon.textContent = p.icon;
+  patternBtn.title = 'Patrón: ' + p.name;
+  patternBtn.setAttribute('aria-label', 'Cambiar patrón (' + p.name + ')');
+}
+
+patternBtn.addEventListener('click', () => {
+  patternIndex = (patternIndex + 1) % PATTERNS.length;
+  fit(true);
+  sim.draw();
+  render();
+  renderPatternIcon();
+});
 
 const ICON_ON = " .-.\n(   )))\n `-'";
 const ICON_OFF = " .-.\n(   )))  X\n `-'";
@@ -208,6 +226,7 @@ window.addEventListener('pointerdown', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
 
 function boot() {
+  renderPatternIcon();
   // Draw and animate immediately; audio must never block the visual loop.
   sim.draw();
   render();

@@ -105,9 +105,20 @@ const zeroStalk = () => ({
 const zeroSpore = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, age: 0, landed: false, wait: 0, col: 0 });
 const zeroDebris = () => ({ on: false, x: 0, y: 0, vx: 0, vy: 0, col: 0, ch: 46, life: 0, rest: false });
 
+export const PATTERNS = [
+  // Same ink field + tip agents + physical debris, different growth rules.
+  { name: 'Micelio',  icon: '  .  \n /|\\ \n  |  ', wander: 0.10, speed: 1.00, branch: [0.45, 0.85], gen: 2, branchIn: [18, 38], life: [70, 115],   pulse: [3, 1],  amt: 320, decay: 1, stalks: true,  nucleate: 'colony' },
+  { name: 'Escarcha', icon: '\\ | /\n -*- \n /|\\ ', wander: 0.004, speed: 0.45, branch: [1.02, 1.09], gen: 1, branchIn: [45, 65], life: [180, 240], pulse: [3, 1],  amt: 320, decay: 1, stalks: false, nucleate: 'crystal', bias: 0 },
+  { name: 'Coral',    icon: '  Y  \n /|\\ \n/   \\', wander: 0.02, speed: 0.55, branch: [0.30, 0.45], gen: 3, branchIn: [22, 36], life: [110, 150], pulse: [2, 1],  amt: 320, decay: 1, stalks: false, nucleate: 'fan', bias: -PI / 2 },
+  { name: 'Anillos',  icon: ' .-. \n( o )\n `\'-', wander: 0.008, speed: 0.70, branch: [0, 0],          gen: 0, branchIn: [9999, 9999], life: [420, 520], pulse: [16, 4], amt: 380, decay: 3, stalks: false, nucleate: 'ring' },
+  { name: 'Biofilm',  icon: '~^~^\n~~~~~\n~~~~~', wander: 0.09, speed: 1.10, branch: [0.35, 0.65], gen: 3, branchIn: [10, 20], life: [60, 95],   pulse: [1, 1],  amt: 260, decay: 2, stalks: false, nucleate: 'mat' },
+];
+
 export class Sim {
-  constructor(seed, width = 100, height = 40) {
+  constructor(seed, width = 100, height = 40, pattern = 0) {
     this.s = (seed & 0xffffffffffffffffn) | 1n;
+    this.pattern = clamp(pattern | 0, 0, PATTERNS.length - 1);
+    this.cfg = PATTERNS[this.pattern];
     this.W = Math.max(60, Math.floor(width));
     this.H = Math.max(40, Math.floor(height));
     this.GROUND = this.H - 6;
@@ -137,7 +148,29 @@ export class Sim {
     this.bio_gate = 1;
 
     this.buildSoil();
-    this.spawnColony(this.W / 2 + this.rngR(-14, 14), 0);
+    this.nucleate(this.W / 2 + this.rngR(-14, 14));
+  }
+
+  nucleate(cx = null, cy = null) {
+    const cfg = this.cfg;
+    const x = cx === null ? this.rngR(12, this.W - 12) : cx;
+    const col = this.rngColor();
+    const life = this.rngR(cfg.life[0], cfg.life[1]);
+    if (cfg.nucleate === 'crystal') {
+      const base = this.rngR(0, TAU / 6);
+      const y = cy === null ? this.rngR(8, this.H * 0.55) : cy;
+      for (let k = 0; k < 6; k++) this.addTip(x, y, base + k * TAU / 6, life, 0, col);
+    } else if (cfg.nucleate === 'ring') {
+      const y = cy === null ? this.rngR(10, this.H - 10) : cy;
+      for (let k = 0; k < 2; k++) this.addTip(x, y, k * PI, life, 0, col);
+    } else if (cfg.nucleate === 'fan') {
+      const y = cy === null ? this.GROUND - 1 : cy;
+      for (let k = 0; k < 3; k++) this.addTip(x + (k - 1) * 1.5, y, -PI / 2 + (k - 1) * 0.25, life, 0, col);
+    } else if (cfg.nucleate === 'mat') {
+      for (let k = 0; k < 4; k++) this.addTip(x + this.rngR(-6, 6), this.GROUND - 1, -PI / 2 + this.rngR(-0.35, 0.35), life, 0, col);
+    } else {
+      this.spawnColony(x, 0, cy);
+    }
   }
 
   // ---- RNG: 64-bit LCG with wrapping arithmetic, identical to Blood ----
@@ -155,6 +188,10 @@ export class Sim {
     return Number(this.u64() % BigInt(n));
   }
   rngColor() {
+    if (this.pattern === 1) return cubeEncode(1 + this.rngFrac(2), 4 + this.rngFrac(2), 4 + this.rngFrac(2));
+    if (this.pattern === 2) return cubeEncode(4 + this.rngFrac(2), 1 + this.rngFrac(2), 2 + this.rngFrac(2));
+    if (this.pattern === 3) return cubeEncode(3 + this.rngFrac(3), 3 + this.rngFrac(2), 1 + this.rngFrac(2));
+    if (this.pattern === 4) return cubeEncode(1 + this.rngFrac(2), 4 + this.rngFrac(2), 2 + this.rngFrac(2));
     const a = 2 + this.rngFrac(4);
     const b = 1 + this.rngFrac(4);
     const c = 1 + this.rngFrac(3);
@@ -262,12 +299,13 @@ export class Sim {
   }
 
   tickTips() {
+    const cfg = this.cfg;
     let i = 0;
     while (i < this.n_tips) {
       const t = this.tips[i];
       if (t.on) {
         const a = t.ang;
-        const step = rowSpeed(M_TIP, R_TIP) * this.bio_gate;
+        const step = rowSpeed(M_TIP, R_TIP) * this.bio_gate * cfg.speed;
         let nx = t.x + Math.cos(a) * step;
         let ny = t.y + Math.sin(a) * step;
         // no growth band: hyphae roam the whole canvas and bounce off the frame
@@ -277,19 +315,20 @@ export class Sim {
         else if (ny > this.H - 2.5) { ny = this.H - 2.5; t.ang = -t.ang; }
         t.x = nx;
         t.y = ny;
-        t.ang += this.rngR(-0.10, 0.10);
-        if ((this.tick_n + i) % 3 === 0) this.deposit(nx, ny, 320, t.col);
+        t.ang += this.rngR(-cfg.wander, cfg.wander);
+        if (cfg.bias) t.ang += (cfg.bias - t.ang) * 0.035;
+        if ((this.tick_n + i) % cfg.pulse[0] < cfg.pulse[1]) this.deposit(nx, ny, cfg.amt, t.col);
 
         t.life -= 1;
         if (t.life === 0) t.on = false;
 
         if (t.branch_in > 0) {
           t.branch_in -= 1;
-        } else if (t.gen < 2 && this.n_tips < this.maxTips && t.life > 12) {
+        } else if (t.gen < cfg.gen && this.n_tips < this.maxTips && t.life > 12) {
           const side = this.rngFrac(2) === 0 ? 1.0 : -1.0;
-          const ba = t.ang + side * this.rngR(0.45, 0.85);
-          this.addTip(nx, ny, ba, 45 + this.rngFrac(40), t.gen + 1, t.col);
-          t.branch_in = 18 + this.rngFrac(20);
+          const ba = t.ang + side * this.rngR(cfg.branch[0], cfg.branch[1]);
+          this.addTip(nx, ny, ba, this.rngR(cfg.life[0] * 0.6, cfg.life[1] * 0.6), t.gen + 1, t.col);
+          t.branch_in = this.rngR(cfg.branchIn[0], cfg.branchIn[1]);
         }
       }
       i++;
@@ -503,32 +542,36 @@ export class Sim {
 
   tick() {
     this.tick_n += 1;
-    for (let i = 0; i < this.ncell; i++) if (this.ink[i] > 0) this.ink[i] -= 1;
+    if (this.tick_n % this.cfg.decay === 0) {
+      for (let i = 0; i < this.ncell; i++) if (this.ink[i] > 0) this.ink[i] -= 1;
+    }
     this.tickBiomass();
     this.tickTips();
 
-    // Never leave an empty screen waiting for the next colony timer.
+    // Never leave an empty screen waiting for the next nucleation timer.
     let liveTips = 0;
     for (let i = 0; i < this.n_tips; i++) if (this.tips[i].on) liveTips++;
     if (liveTips === 0) {
       this.compactTips();
-      this.spawnColony(this.rngR(12, this.W - 12), 0);
+      this.nucleate();
     }
 
     if (this.tick_n >= this.next_colony) {
-      if (this.n_tips < Math.floor(this.maxTips * 0.55)) {
-        const cx = this.rngR(12, this.W - 12);
-        this.spawnColony(cx, 0);
-      }
-      this.next_colony = this.tick_n + Math.max(40, Math.floor((150 + this.rngFrac(90)) * 100 / this.W));
+      if (this.n_tips < Math.floor(this.maxTips * 0.55)) this.nucleate();
+      const spacing = this.pattern === 1 ? 380 + this.rngFrac(180)
+        : this.pattern === 2 ? 220 + this.rngFrac(120)
+        : Math.max(40, Math.floor((150 + this.rngFrac(90)) * 100 / this.W));
+      this.next_colony = this.tick_n + spacing;
     }
 
-    this.tickStalks();
-    if (this.tick_n >= this.next_stalk) {
-      this.next_stalk = this.tick_n + 110 + this.rngFrac(90);
-      this.trySpawnStalk();
+    if (this.cfg.stalks) {
+      this.tickStalks();
+      if (this.tick_n >= this.next_stalk) {
+        this.next_stalk = this.tick_n + 110 + this.rngFrac(90);
+        this.trySpawnStalk();
+      }
+      this.tickSpores();
     }
-    this.tickSpores();
     this.tickDebris();
 
     if (this.n_tips > Math.floor(this.maxTips * 0.7)) this.compactTips();

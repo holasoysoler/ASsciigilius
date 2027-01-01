@@ -28,10 +28,9 @@ html, body {
   user-select: none;
 }
 
-#soundBtn {
+#soundBtn, #patternBtn {
   position: fixed;
   top: 14px;
-  right: 16px;
   padding: 6px 8px;
   margin: 0;
   background: transparent;
@@ -42,9 +41,12 @@ html, body {
   z-index: 2;
 }
 
-#soundBtn:hover { opacity: 1; }
+#soundBtn { right: 16px; }
+#patternBtn { left: 16px; }
 
-#soundBtn pre {
+#soundBtn:hover, #patternBtn:hover { opacity: 1; }
+
+#soundBtn pre, #patternBtn pre {
   margin: 0;
   font-family: "DejaVu Sans Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   font-size: 13px;
